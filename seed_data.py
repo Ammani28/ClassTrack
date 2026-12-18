@@ -1,5 +1,7 @@
 """Initial student roster and default settings seeding for ClassTrack."""
 
+from sqlalchemy.exc import IntegrityError
+
 from extensions import db
 from models import AppSetting, Student
 
@@ -108,7 +110,10 @@ def ensure_default_settings() -> None:
             row.value = val
             changed = True
     if changed:
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
 
 
 def ensure_initial_students() -> None:
@@ -123,7 +128,10 @@ def ensure_initial_students() -> None:
                 is_active=True,
             )
         )
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
 
 
 def get_settings_dict() -> dict[str, str]:

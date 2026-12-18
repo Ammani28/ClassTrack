@@ -6,13 +6,22 @@ from pathlib import Path
 import secrets
 
 BASE_DIR = Path(__file__).resolve().parent
-INSTANCE_DIR = BASE_DIR / "instance"
-EXPORTS_DIR = BASE_DIR / "exports"
-BACKUPS_DIR = BASE_DIR / "backups"
+DATA_DIR = Path(os.environ.get("CLASSTRACK_DATA_DIR") or BASE_DIR)
+INSTANCE_DIR = Path(os.environ.get("CLASSTRACK_INSTANCE_DIR") or (DATA_DIR / "instance"))
+EXPORTS_DIR = Path(os.environ.get("CLASSTRACK_EXPORTS_DIR") or (DATA_DIR / "exports"))
+BACKUPS_DIR = Path(os.environ.get("CLASSTRACK_BACKUPS_DIR") or (DATA_DIR / "backups"))
+
+
+def _is_production_env() -> bool:
+    return (
+        os.environ.get("RENDER", "").lower() == "true"
+        or os.environ.get("CLASSTRACK_ENV", "").lower() == "production"
+        or os.environ.get("FLASK_ENV", "").lower() == "production"
+    )
 
 
 def _load_or_create_secret_key(instance_dir: Path) -> str:
-    """Return SECRET_KEY from environment or a persisted instance secret file."""
+    """Return SECRET_KEY from environment or a persisted local instance secret file."""
     env_key = os.environ.get("SECRET_KEY")
     if env_key:
         return env_key
@@ -30,7 +39,7 @@ def _load_or_create_secret_key(instance_dir: Path) -> str:
 
 
 def _normalize_database_url(raw_url: str | None, instance_dir: Path) -> str:
-    """Build SQLAlchemy URI, supporting PostgreSQL migration and default SQLite."""
+    """Build SQLAlchemy URI, supporting Render PostgreSQL and persistent SQLite."""
     if raw_url:
         if raw_url.startswith("postgres://"):
             return raw_url.replace("postgres://", "postgresql://", 1)
@@ -38,6 +47,13 @@ def _normalize_database_url(raw_url: str | None, instance_dir: Path) -> str:
     instance_dir.mkdir(parents=True, exist_ok=True)
     db_path = (instance_dir / "classtrack.db").as_posix()
     return f"sqlite:///{db_path}"
+
+
+def _resolve_secure_cookies() -> bool:
+    explicit = os.environ.get("CLASSTRACK_SECURE_COOKIES")
+    if explicit is not None:
+        return explicit.lower() == "true"
+    return _is_production_env()
 
 
 class Config:
@@ -52,11 +68,10 @@ class Config:
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
-    SESSION_COOKIE_SECURE = (
-        os.environ.get("CLASSTRACK_SECURE_COOKIES", "false").lower() == "true"
-    )
+    SESSION_COOKIE_SECURE = _resolve_secure_cookies()
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = "Lax"
+    REMEMBER_COOKIE_SECURE = _resolve_secure_cookies()
     PERMANENT_SESSION_LIFETIME = timedelta(hours=8)
 
     WTF_CSRF_ENABLED = True
@@ -76,5 +91,7 @@ class TestingConfig(Config):
     TESTING = True
     WTF_CSRF_ENABLED = False
     SEED_INITIAL_STUDENTS = False
+    SESSION_COOKIE_SECURE = False
+    REMEMBER_COOKIE_SECURE = False
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     SECRET_KEY = "test-only-ephemeral-key"

@@ -1,0 +1,29 @@
+
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+
+# Secrets & Environment Files
+.env
+.env.*
+instance/.secret_key
+
+# Local Database Files
+instance/*.db
+instance/*.db-journal
+instance/*.db-wal
+instance/*.db-shm
+
+# Backups & Exports
+backups/*
+!backups/.gitkeep
+exports/*
+!exports/.gitkeep
+
+# Logs & OS Files
+*.log
+.DS_Store
+Thumbs.db

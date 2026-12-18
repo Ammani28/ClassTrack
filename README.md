@@ -73,14 +73,9 @@ attendance/
 
 ---
 
-## Migrating to PostgreSQL Later
+## Migrating to PostgreSQL & Production Deployment (Render)
 
-ClassTrack uses standard SQLAlchemy ORM models. To switch from SQLite to PostgreSQL:
-
-```powershell
-$env:DATABASE_URL = "postgresql+psycopg://user:password@localhost:5432/classtrack"
-python app.py
-```
+ClassTrack is production-ready for **Render** with `gunicorn.conf.py`, `render.yaml`, `ProxyFix`, `/health` check, and PostgreSQL support. See [DEPLOYMENT.md](DEPLOYMENT.md) for the exact Render settings and the zero-data-loss migration workflow (`scripts/migrate_sqlite_to_postgres.py`).
 
 ---
 

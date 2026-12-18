@@ -744,3 +744,51 @@ Roll numbers:
         assert Student.query.count() == 72
         db.session.remove()
         db.engine.dispose()
+
+
+def test_production_health_check_security_and_postgres_url_normalization(app, client, monkeypatch):
+    """Verify /health, route privacy without login, and Render config helpers."""
+    from config import _normalize_database_url, _resolve_secure_cookies
+
+    # Health check returns 200 without leaking private student/user info
+    res_health = client.get("/health")
+    assert res_health.status_code == 200
+    payload = res_health.get_json()
+    assert payload == {"status": "ok", "database": "connected", "service": "ClassTrack"}
+
+    # Seed user and student, then confirm unauthenticated routes expose zero student data
+    with app.app_context():
+        _create_admin()
+        db.session.add(Student(roll_number="24A31A4401", full_name="ALLA PAVITHRA", is_active=True))
+        db.session.commit()
+
+    for protected in (
+        "/dashboard",
+        "/students",
+        "/attendance",
+        "/history",
+        "/reports",
+        "/analytics",
+        "/settings",
+        "/settings/backup/download",
+    ):
+        resp = client.get(protected, follow_redirects=False)
+        assert resp.status_code in (302, 401)
+        assert b"ALLA PAVITHRA" not in resp.data
+        assert b"24A31A4401" not in resp.data
+
+    login_page = client.get("/login")
+    assert login_page.status_code == 200
+    assert b"ALLA PAVITHRA" not in login_page.data
+    assert b"password_hash" not in login_page.data
+
+    # Render postgres:// URL normalization
+    assert (
+        _normalize_database_url("postgres://u:p@db.render.com/classtrack", ROOT_DIR)
+        == "postgresql://u:p@db.render.com/classtrack"
+    )
+
+    # Production cookie security auto-enables under RENDER=true
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("CLASSTRACK_SECURE_COOKIES", raising=False)
+    assert _resolve_secure_cookies() is True
