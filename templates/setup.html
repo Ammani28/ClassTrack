@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Initial Setup — ClassTrack</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+</head>
+<body class="ct-auth-bg">
+  <div class="ct-auth-card ct-fade-up" style="max-width:480px;">
+    <div class="text-center mb-4">
+      <div class="d-inline-flex align-items-center justify-content-center rounded-3 mb-3"
+           style="width:56px;height:56px;background:#0f294a;color:#fff;font-size:1.6rem;">
+        <i class="bi bi-shield-lock-fill"></i>
+      </div>
+      <h1 class="h4 fw-bold mb-1" style="color:#0f294a;">ClassTrack Initial Setup</h1>
+      <p class="text-muted small mb-2">Create the class monitor administrator account to get started.</p>
+      <div class="rounded-3 px-3 py-2 small" style="background:#f3f7fc;color:#0f294a;border:1px solid #dce6f5;">
+        <div class="fw-bold">{{ app_settings.get('institution_name', 'Pragati Engineering College') }}</div>
+        <div>{{ app_settings.get('year_of_study', '3rd B.Tech') }} &bull; {{ app_settings.get('department', 'CSE (Data Science)') }} &bull; Section {{ app_settings.get('section', 'III-A') }} &bull; AY {{ app_settings.get('academic_year', '2026–2027') }}</div>
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ category }} py-2 small">{{ message }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" action="{{ url_for('auth.setup') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="mb-3">
+        <label for="full_name" class="form-label fw-semibold small">Full Name</label>
+        <input type="text" class="form-control" id="full_name" name="full_name"
+               value="{{ full_name or '' }}" placeholder="e.g., Class Monitor" required autofocus>
+      </div>
+
+      <div class="mb-3">
+        <label for="username" class="form-label fw-semibold small">Admin Username</label>
+        <input type="text" class="form-control" id="username" name="username"
+               value="{{ username or '' }}" placeholder="e.g., monitor_admin" required>
+        <div class="form-text">Letters, numbers, dots, or underscores (minimum 3 characters).</div>
+      </div>
+
+      <div class="mb-3">
+        <label for="password" class="form-label fw-semibold small">Password</label>
+        <input type="password" class="form-control" id="password" name="password"
+               placeholder="Minimum 8 characters" minlength="8" required>
+      </div>
+
+      <div class="mb-4">
+        <label for="confirm_password" class="form-label fw-semibold small">Confirm Password</label>
+        <input type="password" class="form-control" id="confirm_password" name="confirm_password"
+               placeholder="Re-enter password" minlength="8" required>
+      </div>
+
+      <button type="submit" class="btn ct-btn-navy w-100 py-2 fw-semibold">
+        <i class="bi bi-check-circle me-1"></i> Create Account &amp; Launch ClassTrack
+      </button>
+    </form>
+  </div>
+</body>
+</html>

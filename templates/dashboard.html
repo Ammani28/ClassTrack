@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — ClassTrack{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+{% block page_subtitle %}{{ app_settings.institution_name }} &bull; {{ app_settings.year_of_study }} &bull; {{ app_settings.department }} &bull; Section {{ app_settings.section }} &bull; AY {{ app_settings.academic_year }} &bull; {{ today.strftime('%d %b %Y') }}{% endblock %}
+
+{% block content %}
+<!-- Class Info Strip -->
+<div class="ct-card p-3 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div class="d-flex flex-wrap align-items-center gap-2 small">
+    <span class="badge rounded-pill px-3 py-2" style="background:#0f294a;color:#fff;">
+      <i class="bi bi-building me-1"></i> {{ app_settings.institution_name }}
+    </span>
+    <span class="badge bg-primary-subtle text-primary px-3 py-2 rounded-pill">{{ app_settings.year_of_study }}</span>
+    <span class="badge bg-primary-subtle text-primary px-3 py-2 rounded-pill">{{ app_settings.department }}</span>
+    <span class="badge bg-primary-subtle text-primary px-3 py-2 rounded-pill">Section {{ app_settings.section }}</span>
+    <span class="badge bg-light text-dark border px-3 py-2 rounded-pill">Academic Year: {{ app_settings.academic_year }}</span>
+  </div>
+  <div class="small fw-semibold text-muted">
+    Total Enrolled Students: <span class="text-dark fw-bold">{{ global_total_students }}</span>
+  </div>
+</div>
+
+<!-- Top KPI Cards -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-xl">
+    <div class="ct-card ct-card-hover ct-stat-card h-100">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="ct-stat-label">Active Students</div>
+          <div class="ct-stat-value mt-1">{{ total_active_students }}</div>
+        </div>
+        <div class="ct-stat-icon bg-primary-subtle text-primary"><i class="bi bi-people-fill"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-xl">
+    <div class="ct-card ct-card-hover ct-stat-card h-100">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="ct-stat-label">Today's Present</div>
+          <div class="ct-stat-value text-success mt-1">
+            {{ today_session.present_count if today_session else '—' }}
+          </div>
+          <div class="small text-muted">{{ 'Recorded' if today_session else 'Not marked yet' }}</div>
+        </div>
+        <div class="ct-stat-icon bg-success-subtle text-success"><i class="bi bi-person-check-fill"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-xl">
+    <div class="ct-card ct-card-hover ct-stat-card h-100">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="ct-stat-label">Today's Absent</div>
+          <div class="ct-stat-value text-danger mt-1">
+            {{ today_session.absent_count if today_session else '—' }}
+          </div>
+          <div class="small text-muted">{{ 'Recorded' if today_session else 'Not marked yet' }}</div>
+        </div>
+        <div class="ct-stat-icon bg-danger-subtle text-danger"><i class="bi bi-person-x-fill"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-xl">
+    <div class="ct-card ct-card-hover ct-stat-card h-100">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="ct-stat-label">Today's Attendance</div>
+          <div class="ct-stat-value mt-1">
+            {% if today_session %}{{ '%.2f'|format(today_session.attendance_percentage) }}%{% else %}—{% endif %}
+          </div>
+        </div>
+        <div class="ct-stat-icon bg-info-subtle text-info"><i class="bi bi-percent"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl">
+    <div class="ct-card ct-card-hover ct-stat-card h-100">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="ct-stat-label">{{ monthly_report.month_name }} Avg</div>
+          <div class="ct-stat-value mt-1">
+            {% if monthly_report.total_conducted_days > 0 %}
+              {{ '%.2f'|format(monthly_report.class_average) }}%
+            {% else %}
+              —
+            {% endif %}
+          </div>
+          <div class="small text-muted">{{ monthly_report.total_conducted_days }} conducted day(s)</div>
+        </div>
+        <div class="ct-stat-icon bg-warning-subtle text-warning"><i class="bi bi-calendar-check-fill"></i></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Quick Action Banner -->
+<div class="ct-card p-3 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3"
+     style="background: linear-gradient(90deg, #0f294a 0%, #163b6b 100%); color:#fff;">
+  <div>
+    {% if today_session %}
+      <div class="fw-bold">Today's attendance is saved ({{ today_session.present_count }}/{{ today_session.total_students }} Present — {{ '%.2f'|format(today_session.attendance_percentage) }}%).</div>
+      <div class="small text-white-50">Need a correction? Open today's session to review or update with audit logging.</div>
+    {% else %}
+      <div class="fw-bold">Today's attendance has not been recorded yet.</div>
+      <div class="small text-white-50">Use the absentees-only workflow to mark attendance in seconds.</div>
+    {% endif %}
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('attendance.mark_attendance', date=today.isoformat()) }}" class="btn btn-light fw-semibold btn-sm">
+      <i class="bi bi-check2-square me-1"></i>
+      {{ "Edit Today's Attendance" if today_session else "Mark Today's Attendance" }}
+    </a>
+    <a href="{{ url_for('reports.index', tab='monthly') }}" class="btn btn-outline-light btn-sm">
+      <i class="bi bi-file-earmark-bar-graph me-1"></i> Monthly Report
+    </a>
+  </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="ct-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Daily Attendance Trend (Last {{ daily_chart.labels|length }} Sessions)</h2>
+        <a href="{{ url_for('dashboard.analytics') }}" class="small text-decoration-none">Full Analytics &rarr;</a>
+      </div>
+      {% if daily_chart.labels %}
+        <div style="height:260px;"><canvas id="dashDailyChart"></canvas></div>
+      {% else %}
+        <div class="text-center py-5 text-muted small">Save attendance sessions to visualize daily attendance trends.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="ct-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-1">Present vs Absent</h2>
+      <div class="small text-muted mb-3">{{ dist_label }}</div>
+      {% if dist_present + dist_absent > 0 %}
+        <div style="height:220px;"><canvas id="dashDistChart"></canvas></div>
+      {% else %}
+        <div class="text-center py-5 text-muted small">No session data recorded yet.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Bottom Panels: Recent Sessions, Below 75%, 100% Attendance -->
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="ct-card overflow-hidden h-100">
+      <div class="p-3 border-bottom d-flex justify-content-between align-items-center">
+        <h2 class="h6 fw-bold mb-0">Recent Sessions</h2>
+        <a href="{{ url_for('attendance.history') }}" class="small text-decoration-none">View All</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th class="text-center">P / A</th>
+              <th class="text-end">%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in recent_sessions %}
+            <tr>
+              <td>
+                <a href="{{ url_for('attendance.session_detail', session_id=s.id) }}" class="text-decoration-none fw-semibold">
+                  {{ s.attendance_date.strftime('%d %b %Y') }}
+                </a>
+              </td>
+              <td class="text-center small">{{ s.present_count }} / {{ s.absent_count }}</td>
+              <td class="text-end fw-semibold">{{ '%.2f'|format(s.attendance_percentage) }}%</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center py-4 text-muted small">No attendance sessions yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="ct-card overflow-hidden h-100">
+      <div class="p-3 border-bottom d-flex justify-content-between align-items-center">
+        <h2 class="h6 fw-bold mb-0 text-danger">Below {{ watchlist_report.min_threshold|int }}% ({{ watchlist_report.below_75|length }})</h2>
+        <span class="small text-muted">{{ watchlist_scope }}</span>
+      </div>
+      <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Roll No</th>
+              <th>Name</th>
+              <th class="text-end">%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for st in watchlist_report.below_75 %}
+            <tr>
+              <td class="fw-semibold">{{ st.roll_number }}</td>
+              <td class="small">{{ st.full_name }}</td>
+              <td class="text-end"><span class="ct-badge-absent">{{ '%.1f'|format(st.percentage) }}%</span></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center py-4 text-muted small">No students below {{ watchlist_report.min_threshold|int }}%.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="ct-card overflow-hidden h-100">
+      <div class="p-3 border-bottom d-flex justify-content-between align-items-center">
+        <h2 class="h6 fw-bold mb-0 text-success">100% Attendance ({{ watchlist_report.perfect_100|length }})</h2>
+        <span class="small text-muted">{{ watchlist_scope }}</span>
+      </div>
+      <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Roll No</th>
+              <th>Name</th>
+              <th class="text-end">Days</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for st in watchlist_report.perfect_100[:15] %}
+            <tr>
+              <td class="fw-semibold">{{ st.roll_number }}</td>
+              <td class="small">{{ st.full_name }}</td>
+              <td class="text-end"><span class="ct-badge-present">{{ st.present_days }}/{{ st.recorded_days }}</span></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="text-center py-4 text-muted small">No sessions recorded yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const dailyData = {{ daily_chart|tojson }};
+  if (dailyData.labels.length && document.getElementById("dashDailyChart")) {
+    new Chart(document.getElementById("dashDailyChart"), {
+      type: "line",
+      data: {
+        labels: dailyData.labels,
+        datasets: [{
+          label: "Attendance %",
+          data: dailyData.percentages,
+          borderColor: "#0f294a",
+          backgroundColor: "rgba(15, 41, 74, 0.12)",
+          fill: true,
+          tension: 0.3,
+          pointRadius: 4
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { min: 0, max: 100, ticks: { callback: v => v + "%" } } },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+
+  const distPresent = {{ dist_present }};
+  const distAbsent = {{ dist_absent }};
+  if ((distPresent + distAbsent) > 0 && document.getElementById("dashDistChart")) {
+    new Chart(document.getElementById("dashDistChart"), {
+      type: "doughnut",
+      data: {
+        labels: ["Present", "Absent"],
+        datasets: [{
+          data: [distPresent, distAbsent],
+          backgroundColor: ["#16a34a", "#dc2626"],
+          borderWidth: 0
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "65%",
+        plugins: { legend: { position: "bottom" } }
+      }
+    });
+  }
+</script>
+{% endblock %}

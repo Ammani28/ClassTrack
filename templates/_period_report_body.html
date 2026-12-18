@@ -1,0 +1,130 @@
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-2">
+    <div class="ct-card ct-stat-card h-100">
+      <div class="ct-stat-label">Conducted Days</div>
+      <div class="ct-stat-value">{{ period_data.total_conducted_days }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="ct-card ct-stat-card h-100">
+      <div class="ct-stat-label">Class Average</div>
+      <div class="ct-stat-value">{{ '%.2f'|format(period_data.class_average) }}%</div>
+    </div>
+  </div>
+  <div class="col-4 col-lg-2">
+    <div class="ct-card ct-stat-card h-100">
+      <div class="ct-stat-label">Below {{ period_data.min_threshold|int }}%</div>
+      <div class="ct-stat-value text-warning">{{ period_data.below_75|length }}</div>
+    </div>
+  </div>
+  <div class="col-4 col-lg-2">
+    <div class="ct-card ct-stat-card h-100">
+      <div class="ct-stat-label">Below {{ period_data.warning_threshold|int }}%</div>
+      <div class="ct-stat-value text-danger">{{ period_data.below_65|length }}</div>
+    </div>
+  </div>
+  <div class="col-4 col-lg-3">
+    <div class="ct-card ct-stat-card h-100">
+      <div class="ct-stat-label">100% Attendance</div>
+      <div class="ct-stat-value text-success">{{ period_data.perfect_100|length }}</div>
+    </div>
+  </div>
+</div>
+
+{% if period_data.holidays %}
+<div class="alert alert-info small py-2 mb-4">
+  <i class="bi bi-info-circle me-1"></i>
+  Excluded {{ period_data.holidays|length }} holiday/cancelled day(s) in this period:
+  {% for h in period_data.holidays %}
+    <span class="badge bg-white text-dark border ms-1">{{ h.holiday_date.strftime('%d %b') }} ({{ h.title }})</span>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if period_data.total_conducted_days == 0 %}
+<div class="ct-card p-5 text-center text-muted">
+  <i class="bi bi-journal-x fs-2 d-block mb-2"></i>
+  No attendance sessions were conducted in this reporting period.
+</div>
+{% else %}
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="ct-card overflow-hidden">
+      <div class="p-3 border-bottom">
+        <h2 class="h6 fw-bold mb-0">Student-Wise Attendance Summary</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Roll Number</th>
+              <th>Student Name</th>
+              <th class="text-center">Present</th>
+              <th class="text-center">Absent</th>
+              <th class="text-center">Percentage</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in period_data.student_rows %}
+            <tr>
+              <td class="fw-semibold" style="color:#0f294a;">
+                <a href="{{ url_for('reports.index', tab='student', student_id=row.student_id) }}" class="text-decoration-none">
+                  {{ row.roll_number }}
+                </a>
+              </td>
+              <td>
+                {{ row.full_name }}
+                {% if not row.is_active %}<span class="ct-badge-inactive ms-1">Inactive</span>{% endif %}
+              </td>
+              <td class="text-center">{{ row.present_days }}</td>
+              <td class="text-center">{{ row.absent_days }}</td>
+              <td class="text-center">
+                {% if row.percentage < period_data.warning_threshold %}
+                  <span class="ct-badge-absent">{{ '%.2f'|format(row.percentage) }}%</span>
+                {% elif row.percentage < period_data.min_threshold %}
+                  <span class="badge bg-warning-subtle text-dark fw-semibold px-2 py-1 rounded-pill">{{ '%.2f'|format(row.percentage) }}%</span>
+                {% else %}
+                  <span class="ct-badge-present">{{ '%.2f'|format(row.percentage) }}%</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="ct-card overflow-hidden mb-4">
+      <div class="p-3 border-bottom">
+        <h2 class="h6 fw-bold mb-0">Daily Statistics ({{ period_data.daily_breakdown|length }} Days)</h2>
+      </div>
+      <div class="table-responsive" style="max-height:360px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th class="text-center">P / A</th>
+              <th class="text-end">%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in period_data.daily_breakdown %}
+            <tr>
+              <td>
+                <a href="{{ url_for('attendance.session_detail', session_id=d.session_id) }}" class="text-decoration-none fw-semibold">
+                  {{ d.date.strftime('%d %b %Y') }}
+                </a>
+              </td>
+              <td class="text-center small">{{ d.present_count }} / {{ d.absent_count }}</td>
+              <td class="text-end fw-semibold">{{ '%.2f'|format(d.percentage) }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}

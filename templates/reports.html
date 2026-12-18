@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+{% block title %}Reports — ClassTrack{% endblock %}
+{% block page_title %}Attendance Reports &amp; Exports{% endblock %}
+{% block page_subtitle %}{{ app_settings.institution_name }} &bull; {{ app_settings.year_of_study }} {{ app_settings.department }} &bull; Section {{ app_settings.section }} &bull; AY {{ app_settings.academic_year }} &bull; Total Students: {{ global_total_students }}{% endblock %}
+
+{% block content %}
+<div class="ct-card px-3 py-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+  <div>
+    <strong>{{ app_settings.institution_name }}</strong> &mdash;
+    {{ app_settings.year_of_study }}, {{ app_settings.department }} (Section {{ app_settings.section }})
+  </div>
+  <div class="text-muted">
+    Academic Year: <strong>{{ app_settings.academic_year }}</strong> &bull;
+    Total Students: <strong>{{ global_total_students }}</strong>
+  </div>
+</div>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <ul class="nav nav-pills gap-2">
+    <li class="nav-item">
+      <a class="nav-link {{ 'active' if tab == 'daily' else 'bg-white border text-dark' }}"
+         href="{{ url_for('reports.index', tab='daily') }}">Daily Report</a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link {{ 'active' if tab == 'weekly' else 'bg-white border text-dark' }}"
+         href="{{ url_for('reports.index', tab='weekly') }}">Weekly Report</a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link {{ 'active' if tab == 'monthly' else 'bg-white border text-dark' }}"
+         href="{{ url_for('reports.index', tab='monthly') }}">Monthly Report</a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link {{ 'active' if tab == 'student' else 'bg-white border text-dark' }}"
+         href="{{ url_for('reports.index', tab='student') }}">Individual Student</a>
+    </li>
+  </ul>
+
+  <a href="{{ url_for('reports.export_history') }}" class="btn btn-sm btn-outline-success">
+    <i class="bi bi-file-earmark-excel me-1"></i> Complete Attendance History (.xlsx)
+  </a>
+</div>
+
+<!-- DAILY TAB -->
+{% if tab == 'daily' %}
+<div class="ct-card p-3 mb-4">
+  <form method="GET" action="{{ url_for('reports.index') }}" class="row g-2 align-items-end">
+    <input type="hidden" name="tab" value="daily">
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Select Date</label>
+      <input type="date" name="daily_date" value="{{ daily_date.isoformat() }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <button type="submit" class="btn btn-sm ct-btn-navy">Load Daily Report</button>
+    </div>
+    {% if daily_report.session %}
+    <div class="col-md-5 d-flex justify-content-md-end gap-2">
+      <a href="{{ url_for('reports.export_daily', fmt='excel', date=daily_date.isoformat()) }}" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-file-earmark-excel me-1"></i> Download Excel
+      </a>
+      <a href="{{ url_for('reports.export_daily', fmt='pdf', date=daily_date.isoformat()) }}" class="btn btn-sm btn-outline-danger">
+        <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF
+      </a>
+    </div>
+    {% endif %}
+  </form>
+</div>
+
+{% if daily_report.holiday %}
+<div class="alert alert-warning">
+  <strong>{{ daily_date.strftime('%d %b %Y') }}</strong> is recorded as a {{ daily_report.holiday.holiday_type }} ({{ daily_report.holiday.title }}).
+</div>
+{% elif not daily_report.session %}
+<div class="ct-card p-5 text-center text-muted">
+  <i class="bi bi-calendar-minus fs-2 d-block mb-2"></i>
+  No attendance session saved for {{ daily_date.strftime('%d %b %Y') }}.
+</div>
+{% else %}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Total Students</div><div class="ct-stat-value">{{ daily_report.total_students }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Present</div><div class="ct-stat-value text-success">{{ daily_report.present_count }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Absent</div><div class="ct-stat-value text-danger">{{ daily_report.absent_count }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Attendance %</div><div class="ct-stat-value">{{ '%.2f'|format(daily_report.attendance_percentage) }}%</div></div></div>
+</div>
+
+<div class="ct-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Roll Number</th>
+          <th>Student Name</th>
+          <th class="text-center">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in daily_report.rows %}
+        <tr>
+          <td class="text-muted small">{{ loop.index }}</td>
+          <td class="fw-semibold">{{ r.roll_number }}</td>
+          <td>{{ r.full_name }}</td>
+          <td class="text-center">
+            <span class="{{ 'ct-badge-absent' if r.status == 'ABSENT' else 'ct-badge-present' }}">{{ r.status }}</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+
+<!-- WEEKLY TAB -->
+{% if tab == 'weekly' %}
+<div class="ct-card p-3 mb-4">
+  <form method="GET" action="{{ url_for('reports.index') }}" class="row g-2 align-items-end">
+    <input type="hidden" name="tab" value="weekly">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Start Date</label>
+      <input type="date" name="week_start" value="{{ week_start.isoformat() }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">End Date</label>
+      <input type="date" name="week_end" value="{{ week_end.isoformat() }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sm ct-btn-navy w-100">Generate</button>
+    </div>
+    <div class="col-md-4 d-flex justify-content-md-end gap-2">
+      <a href="{{ url_for('reports.export_weekly', fmt='excel', start=week_start.isoformat(), end=week_end.isoformat()) }}" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-file-earmark-excel me-1"></i> Excel
+      </a>
+      <a href="{{ url_for('reports.export_weekly', fmt='pdf', start=week_start.isoformat(), end=week_end.isoformat()) }}" class="btn btn-sm btn-outline-danger">
+        <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+      </a>
+    </div>
+  </form>
+</div>
+
+{% set period_data = weekly_report %}
+{% include "_period_report_body.html" %}
+{% endif %}
+
+<!-- MONTHLY TAB -->
+{% if tab == 'monthly' %}
+<div class="ct-card p-3 mb-4">
+  <form method="GET" action="{{ url_for('reports.index') }}" class="row g-2 align-items-end">
+    <input type="hidden" name="tab" value="monthly">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Month</label>
+      <select name="month" class="form-select form-select-sm">
+        {% for m_num, m_label in months %}
+        <option value="{{ m_num }}" {% if m_num == sel_month %}selected{% endif %}>{{ m_label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Year</label>
+      <select name="year" class="form-select form-select-sm">
+        {% for y in years %}
+        <option value="{{ y }}" {% if y == sel_year %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-sm ct-btn-navy w-100">Load Month</button>
+    </div>
+    <div class="col-md-4 d-flex justify-content-md-end gap-2">
+      <a href="{{ url_for('reports.export_monthly', fmt='excel', year=sel_year, month=sel_month) }}" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-file-earmark-excel me-1"></i> Excel
+      </a>
+      <a href="{{ url_for('reports.export_monthly', fmt='pdf', year=sel_year, month=sel_month) }}" class="btn btn-sm btn-outline-danger">
+        <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+      </a>
+    </div>
+  </form>
+</div>
+
+{% set period_data = monthly_report %}
+{% include "_period_report_body.html" %}
+{% endif %}
+
+<!-- INDIVIDUAL STUDENT TAB -->
+{% if tab == 'student' %}
+<div class="ct-card p-3 mb-4">
+  <form method="GET" action="{{ url_for('reports.index') }}" class="row g-2 align-items-end">
+    <input type="hidden" name="tab" value="student">
+    <div class="col-md-4">
+      <label class="form-label small fw-semibold mb-1">Select Student</label>
+      <select name="student_id" class="form-select form-select-sm">
+        {% for st in students_list %}
+        <option value="{{ st.id }}" {% if st.id == sel_student_id %}selected{% endif %}>
+          {{ st.roll_number }} — {{ st.full_name }} {% if not st.is_active %}(Inactive){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">From (Optional)</label>
+      <input type="date" name="st_start" value="{{ st_start.isoformat() if st_start else '' }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-semibold mb-1">To (Optional)</label>
+      <input type="date" name="st_end" value="{{ st_end.isoformat() if st_end else '' }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-1">
+      <button type="submit" class="btn btn-sm ct-btn-navy w-100">View</button>
+    </div>
+    {% if student_report %}
+    <div class="col-md-3 d-flex justify-content-md-end gap-2">
+      <a href="{{ url_for('reports.export_student', student_id=student_report.student.id, fmt='excel', start=st_start.isoformat() if st_start else '', end=st_end.isoformat() if st_end else '') }}"
+         class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1"></i> Excel</a>
+      <a href="{{ url_for('reports.export_student', student_id=student_report.student.id, fmt='pdf', start=st_start.isoformat() if st_start else '', end=st_end.isoformat() if st_end else '') }}"
+         class="btn btn-sm btn-outline-danger"><i class="bi bi-file-earmark-pdf me-1"></i> PDF</a>
+    </div>
+    {% endif %}
+  </form>
+</div>
+
+{% if student_report %}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Conducted Days</div><div class="ct-stat-value">{{ student_report.conducted_days }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Present Days</div><div class="ct-stat-value text-success">{{ student_report.present_days }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Absent Days</div><div class="ct-stat-value text-danger">{{ student_report.absent_days }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="ct-card ct-stat-card"><div class="ct-stat-label">Attendance %</div><div class="ct-stat-value">{{ '%.2f'|format(student_report.percentage) }}%</div></div></div>
+</div>
+
+<div class="ct-card overflow-hidden">
+  <div class="p-3 border-bottom">
+    <h2 class="h6 fw-bold mb-0">{{ student_report.student.roll_number }} — {{ student_report.student.full_name }}</h2>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th class="text-center">Status</th>
+          <th>Session Notes</th>
+          <th class="text-end">Session</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in student_report.history %}
+        <tr>
+          <td class="fw-semibold">{{ item.date.strftime('%d %b %Y (%a)') }}</td>
+          <td class="text-center">
+            <span class="{{ 'ct-badge-absent' if item.status == 'ABSENT' else 'ct-badge-present' }}">{{ item.status }}</span>
+          </td>
+          <td class="text-muted small">{{ item.notes or '—' }}</td>
+          <td class="text-end">
+            <a href="{{ url_for('attendance.session_detail', session_id=item.session_id) }}" class="btn btn-sm btn-outline-primary">View Session</a>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="text-center py-4 text-muted">No attendance records found for this student in the selected range.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

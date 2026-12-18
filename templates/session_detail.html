@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Session {{ session.attendance_date.strftime('%d %b %Y') }} — ClassTrack{% endblock %}
+{% block page_title %}Attendance Session Details{% endblock %}
+{% block page_subtitle %}{{ session.attendance_date.strftime('%A, %d %B %Y') }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <a href="{{ url_for('attendance.history') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i> Back to History
+  </a>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('reports.export_daily', fmt='excel', date=session.attendance_date.isoformat()) }}" class="btn btn-sm btn-outline-success">
+      <i class="bi bi-file-earmark-excel me-1"></i> Excel
+    </a>
+    <a href="{{ url_for('reports.export_daily', fmt='pdf', date=session.attendance_date.isoformat()) }}" class="btn btn-sm btn-outline-danger">
+      <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+    </a>
+    <a href="{{ url_for('attendance.mark_attendance', date=session.attendance_date.isoformat()) }}" class="btn btn-sm ct-btn-navy">
+      <i class="bi bi-pencil-square me-1"></i> Edit Attendance
+    </a>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="ct-card ct-stat-card">
+      <div class="ct-stat-label">Total Students</div>
+      <div class="ct-stat-value">{{ session.total_students }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="ct-card ct-stat-card">
+      <div class="ct-stat-label">Present</div>
+      <div class="ct-stat-value text-success">{{ session.present_count }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="ct-card ct-stat-card">
+      <div class="ct-stat-label">Absent</div>
+      <div class="ct-stat-value text-danger">{{ session.absent_count }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="ct-card ct-stat-card">
+      <div class="ct-stat-label">Percentage</div>
+      <div class="ct-stat-value">{{ '%.2f'|format(session.attendance_percentage) }}%</div>
+    </div>
+  </div>
+</div>
+
+{% if session.notes %}
+<div class="ct-card p-3 mb-4">
+  <span class="small fw-semibold text-muted text-uppercase me-2">Session Notes:</span>
+  <span>{{ session.notes }}</span>
+</div>
+{% endif %}
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-5">
+    <div class="ct-card overflow-hidden h-100">
+      <div class="p-3 border-bottom bg-danger-subtle">
+        <h2 class="h6 fw-bold mb-0 text-danger">Absent Students ({{ absent_students|length }})</h2>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Roll Number</th>
+              <th>Name</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for st in absent_students %}
+            <tr>
+              <td class="fw-semibold text-danger">{{ st.roll_number }}</td>
+              <td>{{ st.full_name }}</td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="2" class="text-center py-4 text-success fw-semibold">
+                Zero absentees — 100% attendance!
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="ct-card overflow-hidden h-100">
+      <div class="p-3 border-bottom bg-success-subtle">
+        <h2 class="h6 fw-bold mb-0 text-success">Present Students ({{ present_students|length }})</h2>
+      </div>
+      <div class="table-responsive" style="max-height:420px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Roll Number</th>
+              <th>Name</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for st in present_students %}
+            <tr>
+              <td class="text-muted small">{{ loop.index }}</td>
+              <td class="fw-semibold">{{ st.roll_number }}</td>
+              <td>{{ st.full_name }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Correction Audit Log -->
+<div class="ct-card p-3">
+  <h2 class="h6 fw-bold mb-3"><i class="bi bi-journal-text me-1 text-primary"></i> Session Audit &amp; Correction History</h2>
+  {% for log in audit_logs %}
+  <div class="border rounded p-3 mb-2 bg-light">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <div>
+        <span class="badge {{ 'bg-warning text-dark' if log.action == 'SESSION_UPDATED' else 'bg-success' }}">
+          {{ log.action }}
+        </span>
+        <strong class="ms-2">{{ log.username }}</strong>
+      </div>
+      <span class="small text-muted">{{ log.created_at.strftime('%d %b %Y %H:%M:%S') }} UTC</span>
+    </div>
+    {% if log.reason %}
+    <div class="small mt-1"><strong>Reason:</strong> {{ log.reason }}</div>
+    {% endif %}
+    {% if log.details.changes %}
+    <div class="mt-2 small">
+      <strong>Changes ({{ log.details.changes|length }}):</strong>
+      <ul class="mb-0 mt-1">
+        {% for ch in log.details.changes %}
+        <li><code>{{ ch.roll_number }}</code> ({{ ch.full_name }}): {{ ch.old_status }} &rarr; <strong>{{ ch.new_status }}</strong></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="text-muted small mb-0">No audit entries found for this session.</p>
+  {% endfor %}
+</div>
+{% endblock %}

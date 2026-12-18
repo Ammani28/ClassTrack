@@ -1,0 +1,366 @@
+{% extends "base.html" %}
+{% block title %}Mark Attendance — ClassTrack{% endblock %}
+{% block page_title %}Mark Attendance (Absentees-Only){% endblock %}
+{% block page_subtitle %}{{ app_settings.institution_name }} &bull; {{ app_settings.year_of_study }} {{ app_settings.department }} &bull; Section {{ app_settings.section }} &bull; AY {{ app_settings.academic_year }} &mdash; Select ONLY absent students{% endblock %}
+
+{% block content %}
+{% if holiday %}
+<div class="alert alert-warning d-flex align-items-start gap-3 shadow-sm mb-4">
+  <i class="bi bi-calendar-x-fill fs-4"></i>
+  <div>
+    <div class="fw-bold">{{ selected_date.strftime('%d %b %Y') }} is marked as {{ holiday.holiday_type|title }}: {{ holiday.title }}</div>
+    <div class="small">Attendance cannot be recorded on a holiday or cancelled class day. Choose another date or remove the holiday in Settings.</div>
+  </div>
+</div>
+{% endif %}
+
+{% if mode == 'edit' and existing_session %}
+<div class="alert alert-warning border-warning d-flex align-items-start gap-3 shadow-sm mb-4">
+  <i class="bi bi-exclamation-triangle-fill fs-4 text-warning"></i>
+  <div>
+    <div class="fw-bold">Existing Record Found for {{ selected_date.strftime('%d %b %Y') }} — Editing Mode</div>
+    <div class="small">
+      Attendance was already saved (Present: <strong>{{ existing_session.present_count }}</strong>,
+      Absent: <strong>{{ existing_session.absent_count }}</strong>,
+      Last updated: {{ existing_session.updated_at.strftime('%d %b %Y %H:%M') }} UTC).
+      Any modifications you save will be permanently recorded in the correction audit log.
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<form id="attendanceForm" method="POST" action="{{ url_for('attendance.save_attendance') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="attendance_date" value="{{ selected_date.isoformat() }}">
+  <input type="hidden" name="mode" value="{{ mode }}">
+
+  <!-- Top Controls & Live Counters -->
+  <div class="row g-3 mb-4">
+    <div class="col-lg-4">
+      <div class="ct-card p-3 h-100">
+        <label for="attendanceDatePicker" class="form-label fw-semibold small text-uppercase text-muted">Attendance Date</label>
+        <input type="date"
+               id="attendanceDatePicker"
+               data-base-url="{{ url_for('attendance.mark_attendance') }}"
+               class="form-control mb-2"
+               value="{{ selected_date.isoformat() }}">
+        <div class="small text-muted">
+          {% if mode == 'edit' %}
+            <span class="badge bg-warning text-dark">Editing Existing Session</span>
+          {% else %}
+            <span class="badge bg-primary-subtle text-primary">New Attendance Session</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-8">
+      <div class="row g-3 h-100">
+        <div class="col-6 col-md-3">
+          <div class="ct-card ct-stat-card h-100">
+            <div class="ct-stat-label">Active Students</div>
+            <div id="statTotalStudents" class="ct-stat-value">{{ students|length }}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="ct-card ct-stat-card h-100">
+            <div class="ct-stat-label">Present</div>
+            <div id="statPresentCount" class="ct-stat-value text-success">{{ students|length - absent_ids|length }}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="ct-card ct-stat-card h-100">
+            <div class="ct-stat-label">Absent</div>
+            <div id="statAbsentCount" class="ct-stat-value text-danger">{{ absent_ids|length }}</div>
+          </div>
+        </div>
+        <div class="col-6 col-md-3">
+          <div class="ct-card ct-stat-card h-100">
+            <div class="ct-stat-label">Attendance %</div>
+            <div id="statAttendancePct" class="ct-stat-value">
+              {% if students|length > 0 %}
+                {{ '%.2f'|format(((students|length - absent_ids|length) / students|length) * 100) }}%
+              {% else %}
+                0.00%
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bulk Attendance Input (Method 1: Short & Full Roll Number Paste) -->
+  <div class="ct-card p-3 p-md-4 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+      <div>
+        <h2 class="h6 fw-bold mb-1" style="color:#0f294a;">
+          <i class="bi bi-clipboard-check me-1"></i> Bulk Attendance Input
+        </h2>
+        <div class="small text-muted">
+          Supports short codes (<strong>1–66</strong> &rarr; <code>24A31A4401–4466</code>,
+          <strong>LE-01–LE-06</strong> &rarr; <code>25A35A4401–4406</code>), full roll numbers, and optional
+          <code>Date:</code> / <code>Mode:</code> / <code>Roll numbers:</code> lines.
+        </div>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span id="bulkDirtyBadge" class="badge bg-warning text-dark d-none">
+          Unapplied edits — click Apply
+        </span>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Bulk Input Mode">
+          <input type="radio" class="btn-check" name="bulkMode" id="bulkModeAbsent" value="ABSENT" checked>
+          <label class="btn btn-outline-danger fw-semibold" for="bulkModeAbsent">ABSENT Mode</label>
+
+          <input type="radio" class="btn-check" name="bulkMode" id="bulkModePresent" value="PRESENT">
+          <label class="btn btn-outline-success fw-semibold" for="bulkModePresent">PRESENT Mode</label>
+        </div>
+      </div>
+    </div>
+
+    <div id="bulkDateNotice" class="alert alert-info py-2 px-3 small d-none justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <span id="bulkDateNoticeText"></span>
+      <a id="bulkDateSwitchLink" href="#" class="btn btn-sm btn-primary py-0 px-2">Switch Date</a>
+    </div>
+
+    <div id="bulkInvalidAlert" class="alert alert-danger py-2 px-3 small d-none mb-3">
+      <i class="bi bi-exclamation-octagon-fill me-1"></i>
+      <span id="bulkInvalidAlertText"></span>
+    </div>
+
+    <div class="row g-3 align-items-stretch">
+      <div class="col-lg-7 d-flex flex-column">
+        <label for="bulkAbsenteesInput" class="visually-hidden">Bulk Attendance Input</label>
+        <textarea id="bulkAbsenteesInput"
+                  class="form-control font-monospace flex-grow-1 mb-2"
+                  rows="6"
+                  placeholder="Paste absent students' roll numbers here, one per line..."
+                  data-parse-url="{{ url_for('attendance.parse_bulk_attendance') }}"
+                  {% if holiday or students|length == 0 %}disabled{% endif %}></textarea>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <button type="button" id="applyAbsenteesBtn" class="btn ct-btn-navy"
+                  {% if holiday or students|length == 0 %}disabled{% endif %}>
+            <i class="bi bi-lightning-charge-fill me-1"></i> <span id="applyBulkBtnLabel">Apply Absentees List</span>
+          </button>
+          <button type="button" id="clearBulkInputBtn" class="btn btn-outline-secondary"
+                  {% if holiday or students|length == 0 %}disabled{% endif %}>
+            Clear Text
+          </button>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div id="bulkPreviewPanel" class="border rounded-3 p-3 h-100 bg-light">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-bold text-uppercase text-muted">Attendance Preview</span>
+            <span id="bulkActiveModeBadge" class="badge bg-danger-subtle text-danger">ABSENT Mode</span>
+          </div>
+          <div class="row g-2 text-center mb-3">
+            <div class="col-4">
+              <div class="bg-white border rounded p-2">
+                <div class="text-muted" style="font-size:0.72rem;">Total Students</div>
+                <div id="bulkPreviewTotal" class="fw-bold fs-5" style="color:#0f294a;">{{ students|length }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="bg-white border rounded p-2">
+                <div class="text-muted" style="font-size:0.72rem;">Present Students</div>
+                <div id="bulkPreviewPresent" class="fw-bold fs-5 text-success">{{ students|length - absent_ids|length }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="bg-white border rounded p-2">
+                <div class="text-muted" style="font-size:0.72rem;">Absent Students</div>
+                <div id="bulkPreviewAbsent" class="fw-bold fs-5 text-danger">{{ absent_ids|length }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="small fw-semibold mb-1">Invalid / Unrecognized Roll Numbers:</div>
+          <div id="bulkPreviewUnrecognized" class="small text-success fw-medium mb-2">None</div>
+
+          <div class="small fw-semibold mb-1">Duplicate Entries:</div>
+          <div id="bulkPreviewDuplicates" class="small text-muted mb-2">None</div>
+
+          <div id="bulkApplyStatus" class="small text-muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full 72-Student Preview Table -->
+    <div id="bulkFullPreviewSection" class="mt-3 pt-3 border-top d-none">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div class="small fw-bold text-uppercase text-muted">
+          Full Roster Preview (<span id="bulkPreviewRowCount">{{ students|length }}</span> Students)
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Preview Filter">
+          <button type="button" class="btn btn-outline-secondary active bulk-preview-filter" data-filter="ALL">All</button>
+          <button type="button" class="btn btn-outline-success bulk-preview-filter" data-filter="PRESENT">Present</button>
+          <button type="button" class="btn btn-outline-danger bulk-preview-filter" data-filter="ABSENT">Absent</button>
+        </div>
+      </div>
+      <div class="table-responsive border rounded" style="max-height:260px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0 small">
+          <thead class="sticky-top">
+            <tr>
+              <th style="width:50px;">#</th>
+              <th style="width:140px;">Roll Number</th>
+              <th>Student Name</th>
+              <th class="text-center" style="width:110px;">Status</th>
+            </tr>
+          </thead>
+          <tbody id="bulkFullPreviewBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Search & Action Bar -->
+  <div class="ct-card p-3 mb-3">
+    <div class="row g-2 align-items-center">
+      <div class="col-md-5">
+        <div class="input-group">
+          <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+          <input type="text" id="attendanceSearch" class="form-control" placeholder="Search roll number or student name...">
+        </div>
+      </div>
+      <div class="col-md-7 d-flex flex-wrap justify-content-md-end gap-2">
+        <button type="button" id="clearSelectionBtn" class="btn btn-outline-secondary">
+          <i class="bi bi-arrow-counterclockwise me-1"></i> Clear Selection (All Present)
+        </button>
+        <button type="button" id="openConfirmSaveBtn" class="btn ct-btn-navy px-4"
+                {% if holiday or students|length == 0 %}disabled{% endif %}>
+          <i class="bi bi-check2-circle me-1"></i>
+          {{ 'Update Attendance' if mode == 'edit' else 'Save Attendance' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notes / Correction Reason -->
+  <div class="ct-card p-3 mb-3">
+    <div class="row g-3">
+      <div class="col-md-{{ '6' if mode == 'edit' else '12' }}">
+        <label class="form-label small fw-semibold text-muted mb-1">Session Notes (Optional)</label>
+        <input type="text" name="notes" class="form-control form-control-sm"
+               value="{{ existing_session.notes or '' if existing_session else '' }}"
+               placeholder="e.g., Morning lab / guest lecture / regular schedule">
+      </div>
+      {% if mode == 'edit' %}
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold text-danger mb-1">Reason for Correction (Logged in Audit Trail)</label>
+        <input type="text" name="reason" class="form-control form-control-sm border-warning"
+               placeholder="e.g., Late arrival updated / clerical error fixed" required>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Absentees-Only Student Table -->
+  <div class="ct-card overflow-hidden">
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead>
+          <tr>
+            <th style="width:60px;">#</th>
+            <th style="width:160px;">Roll Number</th>
+            <th>Student Name</th>
+            <th class="text-center" style="width:130px;">Status</th>
+            <th class="text-end" style="width:170px;">Mark Absent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for student in students %}
+          {% set is_abs = student.id in absent_ids %}
+          <tr class="attendance-row {{ 'is-absent' if is_abs else 'is-present' }}"
+              data-search="{{ student.roll_number }} {{ student.full_name }}">
+            <td class="text-muted small">{{ loop.index }}</td>
+            <td class="fw-semibold" style="color:#0f294a;">{{ student.roll_number }}</td>
+            <td>
+              {{ student.full_name }}
+              {% if not student.is_active %}
+                <span class="ct-badge-inactive ms-1">Inactive</span>
+              {% endif %}
+            </td>
+            <td class="text-center">
+              <span class="status-pill {{ 'ct-badge-absent' if is_abs else 'ct-badge-present' }}">
+                {{ 'ABSENT' if is_abs else 'PRESENT' }}
+              </span>
+            </td>
+            <td class="text-end">
+              <input class="absent-checkbox visually-hidden"
+                     type="checkbox"
+                     name="absent_ids"
+                     value="{{ student.id }}"
+                     id="abs_{{ student.id }}"
+                     data-roll="{{ student.roll_number }}"
+                     data-name="{{ student.full_name }}"
+                     {% if is_abs %}checked{% endif %}>
+              <label class="absent-toggle-label" for="abs_{{ student.id }}">
+                <i class="bi bi-person-x"></i> ABSENT
+              </label>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="text-center py-5 text-muted">
+              No active students found. Add students in the Students section first.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</form>
+
+<!-- Confirmation Modal -->
+<div class="modal fade" id="confirmSaveModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold">
+          {{ 'Confirm Attendance Correction' if mode == 'edit' else 'Confirm Save Attendance' }}
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        {% if mode == 'edit' %}
+        <div class="alert alert-warning small py-2">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          You are modifying an existing attendance record for <strong>{{ selected_date.strftime('%d %b %Y') }}</strong>. This change will be recorded in the audit log.
+        </div>
+        {% endif %}
+        <p class="small text-muted mb-2">Attendance Summary for <strong>{{ selected_date.strftime('%d %b %Y') }}</strong>:</p>
+        <div class="row g-2 text-center mb-3">
+          <div class="col-4">
+            <div class="p-2 rounded bg-success-subtle">
+              <div class="small text-muted">Present</div>
+              <div id="modalPresentCount" class="fw-bold fs-5 text-success">0</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="p-2 rounded bg-danger-subtle">
+              <div class="small text-muted">Absent</div>
+              <div id="modalAbsentCount" class="fw-bold fs-5 text-danger">0</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="p-2 rounded bg-primary-subtle">
+              <div class="small text-muted">Percentage</div>
+              <div id="modalPctValue" class="fw-bold fs-5 text-primary">0%</div>
+            </div>
+          </div>
+        </div>
+        <div class="fw-semibold small mb-1">Selected Absentees:</div>
+        <div id="modalAbsentList" class="border rounded p-2" style="max-height:220px;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Review Again</button>
+        <button type="button" id="finalSubmitBtn" class="btn ct-btn-navy">
+          <i class="bi bi-check2-all me-1"></i> Confirm &amp; Save
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

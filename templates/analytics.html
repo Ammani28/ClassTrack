@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Analytics — ClassTrack{% endblock %}
+{% block page_title %}Attendance Analytics{% endblock %}
+{% block page_subtitle %}Visual trends, distribution buckets, and student-wise comparisons from live database records{% endblock %}
+
+{% block content %}
+<div class="ct-card p-3 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+  <div class="small fw-semibold text-muted">
+    Showing data across <strong>{{ period_report.total_conducted_days }}</strong> conducted session(s)
+    {% if period_report.total_conducted_days > 0 %}
+      &bull; Class Average: <strong class="text-primary">{{ '%.2f'|format(period_report.class_average) }}%</strong>
+    {% endif %}
+  </div>
+  <div class="btn-group btn-group-sm">
+    <a href="{{ url_for('dashboard.analytics', window='14') }}" class="btn {{ 'ct-btn-navy' if window == '14' else 'btn-outline-secondary' }}">Last 14 Days</a>
+    <a href="{{ url_for('dashboard.analytics', window='30') }}" class="btn {{ 'ct-btn-navy' if window == '30' else 'btn-outline-secondary' }}">Last 30 Days</a>
+    <a href="{{ url_for('dashboard.analytics', window='60') }}" class="btn {{ 'ct-btn-navy' if window == '60' else 'btn-outline-secondary' }}">Last 60 Days</a>
+    <a href="{{ url_for('dashboard.analytics', window='all') }}" class="btn {{ 'ct-btn-navy' if window == 'all' else 'btn-outline-secondary' }}">All Time</a>
+  </div>
+</div>
+
+{% if period_report.total_conducted_days == 0 %}
+<div class="ct-card p-5 text-center text-muted">
+  <i class="bi bi-bar-chart fs-1 d-block mb-2"></i>
+  No attendance sessions recorded yet. Mark attendance to populate analytics charts.
+</div>
+{% else %}
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="ct-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Daily Attendance Trend (%)</h2>
+      <div style="height:280px;"><canvas id="analyticsDailyChart"></canvas></div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="ct-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Present vs Absent Distribution</h2>
+      <div style="height:280px;"><canvas id="analyticsDistChart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-6">
+    <div class="ct-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Monthly Attendance Trend</h2>
+      <div style="height:260px;"><canvas id="analyticsMonthlyChart"></canvas></div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="ct-card p-3 h-100">
+      <h2 class="h6 fw-bold mb-3">Student Attendance Tiers</h2>
+      <div style="height:260px;"><canvas id="analyticsBucketChart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<div class="ct-card p-3">
+  <h2 class="h6 fw-bold mb-3">Student Attendance Percentage Comparison (Lowest to Highest)</h2>
+  <div style="height: {{ [340, student_comparison.labels|length * 18]|max }}px;">
+    <canvas id="analyticsStudentCompareChart"></canvas>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const dailyChart = {{ daily_chart|tojson }};
+  const monthlyTrends = {{ monthly_trends|tojson }};
+  const buckets = {{ buckets|tojson }};
+  const studentCompare = {{ student_comparison|tojson }};
+  const totalPresent = {{ total_present }};
+  const totalAbsent = {{ total_absent }};
+
+  if (dailyChart.labels.length) {
+    new Chart(document.getElementById("analyticsDailyChart"), {
+      type: "line",
+      data: {
+        labels: dailyChart.labels,
+        datasets: [{
+          label: "Attendance %",
+          data: dailyChart.percentages,
+          borderColor: "#0f294a",
+          backgroundColor: "rgba(15, 41, 74, 0.14)",
+          fill: true,
+          tension: 0.28
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { min: 0, max: 100, ticks: { callback: v => v + "%" } } }
+      }
+    });
+
+    new Chart(document.getElementById("analyticsDistChart"), {
+      type: "doughnut",
+      data: {
+        labels: ["Present", "Absent"],
+        datasets: [{ data: [totalPresent, totalAbsent], backgroundColor: ["#16a34a", "#dc2626"], borderWidth: 0 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, cutout: "62%", plugins: { legend: { position: "bottom" } } }
+    });
+
+    new Chart(document.getElementById("analyticsMonthlyChart"), {
+      type: "bar",
+      data: {
+        labels: monthlyTrends.map(m => m.month),
+        datasets: [{
+          label: "Monthly Avg %",
+          data: monthlyTrends.map(m => m.percentage),
+          backgroundColor: "#1e4d8c",
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { min: 0, max: 100 } },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    new Chart(document.getElementById("analyticsBucketChart"), {
+      type: "bar",
+      data: {
+        labels: Object.keys(buckets),
+        datasets: [{
+          label: "Students",
+          data: Object.values(buckets),
+          backgroundColor: ["#16a34a", "#0f294a", "#d97706", "#dc2626"],
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    new Chart(document.getElementById("analyticsStudentCompareChart"), {
+      type: "bar",
+      data: {
+        labels: studentCompare.labels,
+        datasets: [{
+          label: "Attendance %",
+          data: studentCompare.percentages,
+          backgroundColor: studentCompare.percentages.map(p => p < 65 ? "#dc2626" : (p < 75 ? "#d97706" : "#1e4d8c"))
+        }]
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { x: { min: 0, max: 100 } },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                const i = items[0].dataIndex;
+                return `${studentCompare.labels[i]} — ${studentCompare.names[i]}`;
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+</script>
+{% endblock %}

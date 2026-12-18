@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Attendance History — ClassTrack{% endblock %}
+{% block page_title %}Attendance History{% endblock %}
+{% block page_subtitle %}Browse saved daily sessions, inspect absentees, edit records, and review correction logs{% endblock %}
+
+{% block content %}
+<!-- Quick Filters & Date Range -->
+<div class="ct-card p-3 mb-4">
+  <div class="d-flex flex-wrap gap-2 mb-3 align-items-center justify-content-between">
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('attendance.history', preset='all') }}"
+         class="btn btn-sm {{ 'ct-btn-navy' if preset == 'all' else 'btn-outline-secondary' }}">All Sessions</a>
+      <a href="{{ url_for('attendance.history', preset='today') }}"
+         class="btn btn-sm {{ 'ct-btn-navy' if preset == 'today' else 'btn-outline-secondary' }}">Today</a>
+      <a href="{{ url_for('attendance.history', preset='yesterday') }}"
+         class="btn btn-sm {{ 'ct-btn-navy' if preset == 'yesterday' else 'btn-outline-secondary' }}">Yesterday</a>
+      <a href="{{ url_for('attendance.history', preset='7days') }}"
+         class="btn btn-sm {{ 'ct-btn-navy' if preset == '7days' else 'btn-outline-secondary' }}">Last 7 Days</a>
+      <a href="{{ url_for('attendance.history', preset='30days') }}"
+         class="btn btn-sm {{ 'ct-btn-navy' if preset == '30days' else 'btn-outline-secondary' }}">Last 30 Days</a>
+    </div>
+
+    <a href="{{ url_for('reports.export_history') }}" class="btn btn-sm btn-outline-success">
+      <i class="bi bi-file-earmark-excel me-1"></i> Export Complete History (.xlsx)
+    </a>
+  </div>
+
+  <form method="GET" action="{{ url_for('attendance.history') }}" class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Search Exact Date</label>
+      <input type="date" name="search_date" value="{{ search_date }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Custom Range Start</label>
+      <input type="date" name="start_date" value="{{ start_date if preset == 'custom' else '' }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-semibold mb-1">Custom Range End</label>
+      <input type="date" name="end_date" value="{{ end_date if preset == 'custom' else '' }}" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-3 d-flex gap-2">
+      <button type="submit" class="btn btn-sm ct-btn-navy flex-fill">Apply Filter</button>
+      <a href="{{ url_for('attendance.history') }}" class="btn btn-sm btn-light">Reset</a>
+    </div>
+  </form>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="ct-card overflow-hidden">
+      <div class="p-3 border-bottom d-flex justify-content-between align-items-center">
+        <h2 class="h6 fw-bold mb-0">Saved Attendance Sessions ({{ sessions|length }})</h2>
+        <a href="{{ url_for('attendance.mark_attendance') }}" class="btn btn-sm ct-btn-outline-navy">
+          <i class="bi bi-plus-lg"></i> Mark New Date
+        </a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th class="text-center">Total</th>
+              <th class="text-center">Present</th>
+              <th class="text-center">Absent</th>
+              <th class="text-center">Percentage</th>
+              <th>Updated</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in sessions %}
+            <tr>
+              <td>
+                <div class="fw-semibold">{{ s.attendance_date.strftime('%d %b %Y') }}</div>
+                <div class="small text-muted">{{ s.attendance_date.strftime('%A') }}</div>
+              </td>
+              <td class="text-center">{{ s.total_students }}</td>
+              <td class="text-center"><span class="ct-badge-present">{{ s.present_count }}</span></td>
+              <td class="text-center"><span class="ct-badge-absent">{{ s.absent_count }}</span></td>
+              <td class="text-center fw-bold" style="color:#0f294a;">{{ '%.2f'|format(s.attendance_percentage) }}%</td>
+              <td class="small text-muted">{{ s.updated_at.strftime('%d %b %H:%M') }}</td>
+              <td class="text-end text-nowrap">
+                <a href="{{ url_for('attendance.session_detail', session_id=s.id) }}" class="btn btn-sm btn-outline-primary">
+                  <i class="bi bi-eye"></i> View
+                </a>
+                <a href="{{ url_for('attendance.mark_attendance', date=s.attendance_date.isoformat()) }}" class="btn btn-sm btn-outline-secondary">
+                  <i class="bi bi-pencil"></i> Edit
+                </a>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="7" class="text-center py-5 text-muted">
+                No saved attendance sessions match your filter.
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Correction Audit Trail & Holidays -->
+  <div class="col-lg-4">
+    <div class="ct-card p-3 mb-4">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-shield-check me-1 text-primary"></i> Recent Attendance Audit Log</h2>
+      <div class="list-group list-group-flush small" style="max-height:360px;overflow-y:auto;">
+        {% for log in correction_logs %}
+        <div class="list-group-item px-0">
+          <div class="d-flex justify-content-between">
+            <span class="badge {{ 'bg-warning text-dark' if log.action == 'SESSION_UPDATED' else 'bg-success-subtle text-success' }}">
+              {{ 'Correction' if log.action == 'SESSION_UPDATED' else 'Created' }}
+            </span>
+            <span class="text-muted">{{ log.created_at.strftime('%d %b %H:%M') }}</span>
+          </div>
+          <div class="fw-semibold mt-1">
+            Date: {{ log.target_date.strftime('%d %b %Y') if log.target_date else '—' }}
+            <span class="text-muted fw-normal">by {{ log.username_snapshot or 'system' }}</span>
+          </div>
+          {% if log.reason %}
+          <div class="text-muted fst-italic">"{{ log.reason }}"</div>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="text-muted py-3 text-center">No attendance logs recorded yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="ct-card p-3">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h2 class="h6 fw-bold mb-0"><i class="bi bi-calendar-x me-1 text-warning"></i> Recorded Holidays</h2>
+        <a href="{{ url_for('settings.index') }}" class="small text-decoration-none">Manage</a>
+      </div>
+      <div class="list-group list-group-flush small">
+        {% for h in holidays[:6] %}
+        <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+          <div>
+            <div class="fw-semibold">{{ h.title }}</div>
+            <div class="text-muted">{{ h.holiday_date.strftime('%d %b %Y') }}</div>
+          </div>
+          <span class="badge bg-secondary-subtle text-secondary">{{ h.holiday_type }}</span>
+        </div>
+        {% else %}
+        <div class="text-muted py-2">No holidays recorded.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% block title %}Students — ClassTrack{% endblock %}
+{% block page_title %}Students Directory{% endblock %}
+{% block page_subtitle %}{{ app_settings.institution_name }} &bull; {{ app_settings.year_of_study }} {{ app_settings.department }} &bull; Section {{ app_settings.section }} &bull; AY {{ app_settings.academic_year }} ({{ total_all }} Students){% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="ct-card ct-stat-card">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="ct-stat-label">Active Students</div>
+          <div class="ct-stat-value text-success">{{ total_active }}</div>
+        </div>
+        <div class="ct-stat-icon bg-success-subtle text-success"><i class="bi bi-person-check-fill"></i></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="ct-card ct-stat-card">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="ct-stat-label">Inactive Students</div>
+          <div class="ct-stat-value text-secondary">{{ total_inactive }}</div>
+        </div>
+        <div class="ct-stat-icon bg-secondary-subtle text-secondary"><i class="bi bi-person-dash-fill"></i></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="ct-card ct-stat-card">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="ct-stat-label">Total Enrolled</div>
+          <div class="ct-stat-value">{{ total_all }}</div>
+        </div>
+        <div class="ct-stat-icon bg-primary-subtle text-primary"><i class="bi bi-people-fill"></i></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Controls Toolbar -->
+<div class="ct-card p-3 mb-4">
+  <div class="row g-2 align-items-center">
+    <div class="col-lg-6">
+      <form method="GET" action="{{ url_for('students.index') }}" class="row g-2">
+        <div class="col-sm-6">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+            <input type="text" class="form-control" name="q" value="{{ q }}" placeholder="Search roll number or name...">
+          </div>
+        </div>
+        <div class="col-sm-3">
+          <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Status</option>
+            <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active Only</option>
+            <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Inactive Only</option>
+          </select>
+        </div>
+        <div class="col-sm-3 d-flex gap-1">
+          <input type="hidden" name="sort" value="{{ sort_dir }}">
+          <button type="submit" class="btn btn-sm ct-btn-navy flex-fill">Filter</button>
+          <a href="{{ url_for('students.index', q=q, status=status_filter, sort='desc' if sort_dir == 'asc' else 'asc') }}"
+             class="btn btn-sm btn-outline-secondary" title="Toggle Roll Number Sort">
+            <i class="bi bi-sort-{{ 'down' if sort_dir == 'asc' else 'up' }}"></i>
+          </a>
+        </div>
+      </form>
+    </div>
+    <div class="col-lg-6 d-flex flex-wrap justify-content-lg-end gap-2">
+      <button type="button" class="btn btn-sm ct-btn-navy" data-bs-toggle="modal" data-bs-target="#addStudentModal">
+        <i class="bi bi-person-plus-fill me-1"></i> Add Student
+      </button>
+      <button type="button" class="btn btn-sm ct-btn-outline-navy" data-bs-toggle="modal" data-bs-target="#importStudentsModal">
+        <i class="bi bi-upload me-1"></i> Import CSV/Excel
+      </button>
+      <div class="btn-group btn-group-sm">
+        <a href="{{ url_for('students.export_students', fmt='excel') }}" class="btn btn-outline-success">
+          <i class="bi bi-file-earmark-excel me-1"></i> Export Excel
+        </a>
+        <a href="{{ url_for('students.export_students', fmt='csv') }}" class="btn btn-outline-secondary">
+          CSV
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Student Table -->
+<div class="ct-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th style="width:65px;">#</th>
+          <th>Roll Number</th>
+          <th>Full Name</th>
+          <th class="text-center">Status</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for student in students %}
+        <tr>
+          <td class="text-muted small">{{ loop.index }}</td>
+          <td class="fw-semibold" style="color:#0f294a;">{{ student.roll_number }}</td>
+          <td>{{ student.full_name }}</td>
+          <td class="text-center">
+            {% if student.is_active %}
+              <span class="ct-badge-present">Active</span>
+            {% else %}
+              <span class="ct-badge-inactive">Inactive</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            <a href="{{ url_for('reports.index', tab='student', student_id=student.id) }}"
+               class="btn btn-sm btn-outline-primary" title="View Student Report">
+              <i class="bi bi-file-person"></i>
+            </a>
+            <button type="button"
+                    class="btn btn-sm btn-outline-secondary edit-student-btn"
+                    data-id="{{ student.id }}"
+                    data-roll="{{ student.roll_number }}"
+                    data-name="{{ student.full_name }}"
+                    data-active="{{ '1' if student.is_active else '0' }}"
+                    data-bs-toggle="modal"
+                    data-bs-target="#editStudentModal"
+                    title="Edit Student">
+              <i class="bi bi-pencil"></i>
+            </button>
+            <form method="POST" action="{{ url_for('students.toggle_status', student_id=student.id) }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit"
+                      class="btn btn-sm btn-outline-{{ 'warning' if student.is_active else 'success' }}"
+                      title="{{ 'Deactivate' if student.is_active else 'Activate' }}">
+                <i class="bi bi-{{ 'pause-circle' if student.is_active else 'play-circle' }}"></i>
+              </button>
+            </form>
+            <button type="button"
+                    class="btn btn-sm btn-outline-danger delete-student-btn"
+                    data-id="{{ student.id }}"
+                    data-roll="{{ student.roll_number }}"
+                    data-name="{{ student.full_name }}"
+                    data-bs-toggle="modal"
+                    data-bs-target="#deleteStudentModal"
+                    title="Delete Student">
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="5" class="text-center py-5 text-muted">
+            <i class="bi bi-people fs-2 d-block mb-2"></i>
+            No students match the current filter.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Add Student Modal -->
+<div class="modal fade" id="addStudentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" action="{{ url_for('students.add_student') }}" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold">Add New Student</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-semibold small">Roll Number</label>
+          <input type="text" name="roll_number" class="form-control text-uppercase" placeholder="e.g., 24A31A4467" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold small">Full Name</label>
+          <input type="text" name="full_name" class="form-control" placeholder="Enter student full name" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label fw-semibold small">Status</label>
+          <select name="is_active" class="form-select">
+            <option value="1" selected>Active</option>
+            <option value="0">Inactive</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn ct-btn-navy">Save Student</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Edit Student Modal -->
+<div class="modal fade" id="editStudentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="editStudentForm" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold">Edit Student</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label fw-semibold small">Roll Number</label>
+          <input type="text" id="editRollNumber" name="roll_number" class="form-control text-uppercase" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold small">Full Name</label>
+          <input type="text" id="editFullName" name="full_name" class="form-control" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label fw-semibold small">Status</label>
+          <select id="editIsActive" name="is_active" class="form-select">
+            <option value="1">Active</option>
+            <option value="0">Inactive</option>
+          </select>
+          <div class="form-text">Deactivating a student preserves all historical attendance records.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn ct-btn-navy">Update Student</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="deleteStudentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="deleteStudentForm" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold text-danger">Confirm Delete Student</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">Are you sure you want to delete <strong id="deleteStudentLabel"></strong>?</p>
+        <p class="small text-muted mb-0">
+          Note: Students with saved attendance records cannot be permanently deleted to protect historical reports — deactivate them instead.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-danger">Delete Student</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Import Modal -->
+<div class="modal fade" id="importStudentsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" action="{{ url_for('students.import_students') }}" enctype="multipart/form-data" class="modal-content">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold">Import Students (CSV / Excel)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted">
+          Upload a <code>.csv</code> or <code>.xlsx</code> file containing columns named
+          <strong>Roll Number</strong> and <strong>Full Name</strong> (optional: <strong>Status</strong>).
+          Duplicate roll numbers will be skipped automatically.
+        </p>
+        <input type="file" name="file" accept=".csv,.xlsx,.xls" class="form-control" required>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn ct-btn-navy">Import File</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll(".edit-student-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("editStudentForm").action = `/students/${btn.dataset.id}/edit`;
+      document.getElementById("editRollNumber").value = btn.dataset.roll;
+      document.getElementById("editFullName").value = btn.dataset.name;
+      document.getElementById("editIsActive").value = btn.dataset.active;
+    });
+  });
+
+  document.querySelectorAll(".delete-student-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("deleteStudentForm").action = `/students/${btn.dataset.id}/delete`;
+      document.getElementById("deleteStudentLabel").textContent = `${btn.dataset.roll} — ${btn.dataset.name}`;
+    });
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,80 @@
+"""Application configuration for ClassTrack."""
+
+from datetime import timedelta
+import os
+from pathlib import Path
+import secrets
+
+BASE_DIR = Path(__file__).resolve().parent
+INSTANCE_DIR = BASE_DIR / "instance"
+EXPORTS_DIR = BASE_DIR / "exports"
+BACKUPS_DIR = BASE_DIR / "backups"
+
+
+def _load_or_create_secret_key(instance_dir: Path) -> str:
+    """Return SECRET_KEY from environment or a persisted instance secret file."""
+    env_key = os.environ.get("SECRET_KEY")
+    if env_key:
+        return env_key
+
+    instance_dir.mkdir(parents=True, exist_ok=True)
+    secret_file = instance_dir / ".secret_key"
+    if secret_file.exists():
+        stored = secret_file.read_text(encoding="utf-8").strip()
+        if stored:
+            return stored
+
+    generated = secrets.token_hex(32)
+    secret_file.write_text(generated, encoding="utf-8")
+    return generated
+
+
+def _normalize_database_url(raw_url: str | None, instance_dir: Path) -> str:
+    """Build SQLAlchemy URI, supporting PostgreSQL migration and default SQLite."""
+    if raw_url:
+        if raw_url.startswith("postgres://"):
+            return raw_url.replace("postgres://", "postgresql://", 1)
+        return raw_url
+    instance_dir.mkdir(parents=True, exist_ok=True)
+    db_path = (instance_dir / "classtrack.db").as_posix()
+    return f"sqlite:///{db_path}"
+
+
+class Config:
+    """Default production-ready configuration."""
+
+    SECRET_KEY = _load_or_create_secret_key(INSTANCE_DIR)
+    SQLALCHEMY_DATABASE_URI = _normalize_database_url(
+        os.environ.get("DATABASE_URL"), INSTANCE_DIR
+    )
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}
+
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = (
+        os.environ.get("CLASSTRACK_SECURE_COOKIES", "false").lower() == "true"
+    )
+    REMEMBER_COOKIE_HTTPONLY = True
+    REMEMBER_COOKIE_SAMESITE = "Lax"
+    PERMANENT_SESSION_LIFETIME = timedelta(hours=8)
+
+    WTF_CSRF_ENABLED = True
+    WTF_CSRF_TIME_LIMIT = 28800
+
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB upload cap
+
+    INSTANCE_DIR = str(INSTANCE_DIR)
+    EXPORTS_DIR = str(EXPORTS_DIR)
+    BACKUPS_DIR = str(BACKUPS_DIR)
+    SEED_INITIAL_STUDENTS = True
+
+
+class TestingConfig(Config):
+    """Isolated configuration for automated tests."""
+
+    TESTING = True
+    WTF_CSRF_ENABLED = False
+    SEED_INITIAL_STUDENTS = False
+    SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+    SECRET_KEY = "test-only-ephemeral-key"

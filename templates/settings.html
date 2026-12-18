@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Settings — ClassTrack{% endblock %}
+{% block page_title %}Settings, Holidays &amp; Backups{% endblock %}
+{% block page_subtitle %}Configure class metadata, academic calendar holidays, password security, and database backups{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <!-- Class & Threshold Settings -->
+  <div class="col-lg-6">
+    <div class="ct-card p-4 h-100">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-sliders me-1 text-primary"></i> Class &amp; Academic Year Settings</h2>
+      <form method="POST" action="{{ url_for('settings.update_general') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">College / Institution Name</label>
+          <input type="text" name="institution_name" class="form-control" value="{{ settings.institution_name }}" required>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-sm-4">
+            <label class="form-label small fw-semibold">Year</label>
+            <input type="text" name="year_of_study" class="form-control" value="{{ settings.year_of_study }}" required>
+          </div>
+          <div class="col-sm-5">
+            <label class="form-label small fw-semibold">Department</label>
+            <input type="text" name="department" class="form-control" value="{{ settings.department }}" required>
+          </div>
+          <div class="col-sm-3">
+            <label class="form-label small fw-semibold">Section</label>
+            <input type="text" name="section" class="form-control" value="{{ settings.section }}" required>
+          </div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-sm-6">
+            <label class="form-label small fw-semibold">Academic Year</label>
+            <input type="text" name="academic_year" class="form-control" value="{{ settings.academic_year }}" required>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label small fw-semibold">Total Students</label>
+            <input type="text" class="form-control bg-light" value="{{ global_total_students }}" readonly>
+          </div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-sm-6">
+            <label class="form-label small fw-semibold">Minimum Threshold (%)</label>
+            <input type="number" step="0.5" min="1" max="100" name="min_attendance_threshold" class="form-control" value="{{ settings.min_attendance_threshold }}" required>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label small fw-semibold">Critical Warning (%)</label>
+            <input type="number" step="0.5" min="1" max="100" name="warning_threshold" class="form-control" value="{{ settings.warning_threshold }}" required>
+          </div>
+        </div>
+        <button type="submit" class="btn ct-btn-navy btn-sm">Save Settings</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Password Security -->
+  <div class="col-lg-6">
+    <div class="ct-card p-4 h-100">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-shield-lock me-1 text-primary"></i> Change Monitor Password</h2>
+      <form method="POST" action="{{ url_for('settings.change_password') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Current Password</label>
+          <input type="password" name="current_password" class="form-control" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">New Password (min 8 chars)</label>
+          <input type="password" name="new_password" class="form-control" minlength="8" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Confirm New Password</label>
+          <input type="password" name="confirm_password" class="form-control" minlength="8" required>
+        </div>
+        <button type="submit" class="btn ct-btn-outline-navy btn-sm">Update Password</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Holidays & Cancelled Classes -->
+  <div class="col-lg-6">
+    <div class="ct-card p-4 h-100">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-calendar-x me-1 text-warning"></i> Holidays &amp; Cancelled Classes</h2>
+      <p class="small text-muted">Dates added here are excluded from conducted working days and prevented from attendance marking.</p>
+      <form method="POST" action="{{ url_for('settings.add_holiday') }}" class="row g-2 mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="col-sm-4">
+          <input type="date" name="holiday_date" class="form-control form-control-sm" required>
+        </div>
+        <div class="col-sm-5">
+          <input type="text" name="title" class="form-control form-control-sm" placeholder="e.g., Public Holiday" required>
+        </div>
+        <div class="col-sm-3">
+          <select name="holiday_type" class="form-select form-select-sm">
+            <option value="HOLIDAY">Holiday</option>
+            <option value="CANCELLED">Cancelled</option>
+          </select>
+        </div>
+        <div class="col-sm-9">
+          <input type="text" name="reason" class="form-control form-control-sm" placeholder="Optional reason/note">
+        </div>
+        <div class="col-sm-3">
+          <button type="submit" class="btn btn-sm ct-btn-navy w-100">Add Date</button>
+        </div>
+      </form>
+
+      <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Title</th>
+              <th>Type</th>
+              <th class="text-end">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for h in holidays %}
+            <tr>
+              <td class="fw-semibold">{{ h.holiday_date.strftime('%d %b %Y') }}</td>
+              <td>{{ h.title }}</td>
+              <td><span class="badge bg-secondary-subtle text-secondary">{{ h.holiday_type }}</span></td>
+              <td class="text-end">
+                <form method="POST" action="{{ url_for('settings.delete_holiday', holiday_id=h.id) }}" class="d-inline"
+                      onsubmit="return confirm('Remove holiday on {{ h.holiday_date.isoformat() }}?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                </form>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-center text-muted small py-3">No holidays or cancelled classes recorded.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Database Backup & Restore -->
+  <div class="col-lg-6">
+    <div class="ct-card p-4 h-100">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-database-fill-check me-1 text-success"></i> Database Backup &amp; Restore</h2>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <a href="{{ url_for('settings.download_backup') }}" class="btn btn-success btn-sm">
+          <i class="bi bi-download me-1"></i> Create &amp; Download Backup (.db)
+        </a>
+      </div>
+
+      <form method="POST" action="{{ url_for('settings.restore_backup') }}" enctype="multipart/form-data"
+            id="restoreForm" class="border rounded p-3 bg-light mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label small fw-semibold">Restore From Valid Backup (.db)</label>
+        <div class="input-group input-group-sm mb-2">
+          <input type="file" name="backup_file" id="restoreFileInput" accept=".db" class="form-control" required>
+          <button type="button" class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#confirmRestoreModal">
+            Restore
+          </button>
+        </div>
+        <div class="small text-muted">
+          An automatic pre-restore safety backup is always created in <code>backups/</code> before replacing data.
+        </div>
+
+        <!-- Confirm Restore Modal -->
+        <div class="modal fade" id="confirmRestoreModal" tabindex="-1" aria-hidden="true">
+          <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+              <div class="modal-header">
+                <h5 class="modal-title fw-bold text-danger">Confirm Database Restore</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+              </div>
+              <div class="modal-body small">
+                Restoring a backup replaces the current database with the uploaded snapshot. ClassTrack will automatically verify the backup file integrity and create a safety snapshot first. Proceed?
+              </div>
+              <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-danger">Yes, Restore Database</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <div class="small mb-3">
+        <strong>Periodic Backup Instructions:</strong>
+        <ul class="mb-0 mt-1 text-muted">
+          <li>Download a weekly <code>.db</code> backup after Friday attendance and store it off-device (e.g., Drive/USB).</li>
+          <li>Server-side snapshots are stored in <code>backups/</code> and can be downloaded below.</li>
+        </ul>
+      </div>
+
+      {% if backups %}
+      <div class="table-responsive" style="max-height:150px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0 small">
+          <thead><tr><th>Snapshot File</th><th>Size</th><th class="text-end">Download</th></tr></thead>
+          <tbody>
+            {% for b in backups[:8] %}
+            <tr>
+              <td class="text-truncate" style="max-width:200px;">{{ b.filename }}</td>
+              <td>{{ b.size_kb }} KB</td>
+              <td class="text-end">
+                <a href="{{ url_for('settings.download_existing_backup', filename=b.filename) }}" class="btn btn-xs btn-outline-primary py-0 px-2">Get</a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Audit Log Viewer -->
+  <div class="col-12">
+    <div class="ct-card p-4">
+      <h2 class="h6 fw-bold mb-3"><i class="bi bi-activity me-1 text-primary"></i> Recent System Audit Log</h2>
+      <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+        <table class="table table-sm align-middle mb-0 small">
+          <thead>
+            <tr>
+              <th>Timestamp (UTC)</th>
+              <th>User</th>
+              <th>Action</th>
+              <th>Entity</th>
+              <th>Reason / Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in recent_logs %}
+            <tr>
+              <td class="text-nowrap">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+              <td class="fw-semibold">{{ log.username_snapshot or 'system' }}</td>
+              <td><span class="badge bg-primary-subtle text-primary">{{ log.action }}</span></td>
+              <td>{{ log.entity_type }}</td>
+              <td class="text-muted">{{ log.reason or log.details or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
