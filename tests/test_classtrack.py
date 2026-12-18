@@ -792,3 +792,222 @@ def test_production_health_check_security_and_postgres_url_normalization(app, cl
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("CLASSTRACK_SECURE_COOKIES", raising=False)
     assert _resolve_secure_cookies() is True
+
+
+def _build_temp_sqlite_source(tmp_path: Path) -> Path:
+    """Create an isolated temporary SQLite source DB with realistic records (never touches real DB)."""
+    src_db = tmp_path / "source_classtrack.db"
+
+    class SrcConfig(Config):
+        TESTING = True
+        SEED_INITIAL_STUDENTS = True
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{src_db.as_posix()}"
+        INSTANCE_DIR = str(tmp_path / "src_instance")
+        EXPORTS_DIR = str(tmp_path / "src_exports")
+        BACKUPS_DIR = str(tmp_path / "src_backups")
+
+    src_app = create_app(SrcConfig)
+    with src_app.app_context():
+        admin = _create_admin(username="src_monitor", password="Password123!")
+        students = Student.query.order_by(Student.id.asc()).all()
+        save_attendance_session(
+            target_date=date(2026, 12, 10),
+            absent_student_ids=[students[0].id, students[1].id],
+            user=admin,
+            notes="Day 1",
+        )
+        db.session.add(
+            Holiday(
+                holiday_date=date(2026, 12, 11),
+                title="Test Holiday",
+                holiday_type="HOLIDAY",
+                created_by=admin.id,
+            )
+        )
+        db.session.commit()
+        db.session.remove()
+        db.engine.dispose()
+    return src_db
+
+
+def test_migration_preserves_matching_72_students_and_migrates_remaining_data(tmp_path):
+    """Matching 72 target students are preserved untouched while users/sessions/records/holidays/audit migrate."""
+    from models import AppSetting
+    from scripts.migrate_sqlite_to_postgres import migrate
+
+    src_db = _build_temp_sqlite_source(tmp_path)
+    tgt_db = tmp_path / "target_match.db"
+    tgt_url = f"sqlite:///{tgt_db.as_posix()}"
+
+    class TgtInitConfig(Config):
+        TESTING = True
+        SEED_INITIAL_STUDENTS = True
+        SQLALCHEMY_DATABASE_URI = tgt_url
+        INSTANCE_DIR = str(tmp_path / "tgt_instance")
+        EXPORTS_DIR = str(tmp_path / "tgt_exports")
+        BACKUPS_DIR = str(tmp_path / "tgt_backups")
+
+    tgt_app = create_app(TgtInitConfig)
+    with tgt_app.app_context():
+        # Record original created_at of target student #1 and customize an app_setting
+        original_ts = db.session.get(Student, 1).created_at
+        setting_row = db.session.get(AppSetting, "class_name")
+        setting_row.value = "Custom Preserved Target Setting"
+        db.session.commit()
+        assert Student.query.count() == 72
+        assert User.query.count() == 0
+        db.session.remove()
+        db.engine.dispose()
+
+    summary = migrate(src_db, tgt_url, _allow_non_pg_for_test=True)
+    assert summary == {
+        "users": 1,
+        "students": 72,
+        "attendance_sessions": 1,
+        "attendance_records": 72,
+        "holidays": 1,
+        "audit_logs": 1,
+    }
+
+    # Verify original target student timestamp and app_setting were preserved untouched
+    verify_app = create_app(TgtInitConfig)
+    with verify_app.app_context():
+        assert db.session.get(Student, 1).created_at == original_ts
+        assert db.session.get(AppSetting, "class_name").value == "Custom Preserved Target Setting"
+        db.session.remove()
+        db.engine.dispose()
+
+
+def test_migration_aborts_on_mismatched_or_extra_missing_students(tmp_path):
+    """Any student mismatch or count difference must abort without migrating any data."""
+    from scripts.migrate_sqlite_to_postgres import migrate
+
+    src_db = _build_temp_sqlite_source(tmp_path)
+    tgt_db = tmp_path / "target_mismatch.db"
+    tgt_url = f"sqlite:///{tgt_db.as_posix()}"
+
+    class TgtMismatchConfig(Config):
+        TESTING = True
+        SEED_INITIAL_STUDENTS = True
+        SQLALCHEMY_DATABASE_URI = tgt_url
+        INSTANCE_DIR = str(tmp_path / "mm_instance")
+        EXPORTS_DIR = str(tmp_path / "mm_exports")
+        BACKUPS_DIR = str(tmp_path / "mm_backups")
+
+    tgt_app = create_app(TgtMismatchConfig)
+    with tgt_app.app_context():
+        st = db.session.get(Student, 1)
+        st.full_name = "TAMPERED NAME"
+        db.session.commit()
+        db.session.remove()
+        db.engine.dispose()
+
+    with pytest.raises(RuntimeError, match="Student record mismatch"):
+        migrate(src_db, tgt_url, _allow_non_pg_for_test=True)
+
+    # Confirm nothing migrated
+    with tgt_app.app_context():
+        assert User.query.count() == 0
+        assert AttendanceSession.query.count() == 0
+        assert AttendanceRecord.query.count() == 0
+
+        # Restore name, then test extra student (73 vs 72)
+        db.session.get(Student, 1).full_name = "ALLA PAVITHRA"
+        db.session.add(Student(roll_number="25A35A4499", full_name="EXTRA STUDENT", is_active=True))
+        db.session.commit()
+        db.session.remove()
+        db.engine.dispose()
+
+    with pytest.raises(RuntimeError, match="Student count mismatch"):
+        migrate(src_db, tgt_url, _allow_non_pg_for_test=True)
+
+    with tgt_app.app_context():
+        assert User.query.count() == 0
+        assert AttendanceSession.query.count() == 0
+        db.session.remove()
+        db.engine.dispose()
+
+
+def test_migration_aborts_on_non_empty_protected_tables_and_rejects_force_flag(tmp_path):
+    """Non-empty users/sessions/holidays/audit_logs abort; --force CLI flag is disabled."""
+    import subprocess
+    from scripts.migrate_sqlite_to_postgres import migrate
+
+    src_db = _build_temp_sqlite_source(tmp_path)
+    tgt_db = tmp_path / "target_nonempty.db"
+    tgt_url = f"sqlite:///{tgt_db.as_posix()}"
+
+    class TgtNonEmptyConfig(Config):
+        TESTING = True
+        SEED_INITIAL_STUDENTS = True
+        SQLALCHEMY_DATABASE_URI = tgt_url
+        INSTANCE_DIR = str(tmp_path / "ne_instance")
+        EXPORTS_DIR = str(tmp_path / "ne_exports")
+        BACKUPS_DIR = str(tmp_path / "ne_backups")
+
+    tgt_app = create_app(TgtNonEmptyConfig)
+    with tgt_app.app_context():
+        _create_admin(username="existing_user", password="Password123!")
+        db.session.remove()
+        db.engine.dispose()
+
+    with pytest.raises(RuntimeError, match="protected table"):
+        migrate(src_db, tgt_url, _allow_non_pg_for_test=True)
+
+    with tgt_app.app_context():
+        assert User.query.count() == 1
+        assert AttendanceSession.query.count() == 0
+        db.session.remove()
+        db.engine.dispose()
+
+    # Verify --force is rejected by CLI parser
+    proc = subprocess.run(
+        [sys.executable, str(ROOT_DIR / "scripts" / "migrate_sqlite_to_postgres.py"), "--force"],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 2
+    assert "unrecognized arguments: --force" in proc.stderr
+
+
+def test_migration_rolls_back_all_changes_on_mid_migration_error(tmp_path):
+    """A failure during attendance_records insertion must roll back users and sessions atomically."""
+    import sqlite3
+    from scripts.migrate_sqlite_to_postgres import migrate
+
+    src_db = _build_temp_sqlite_source(tmp_path)
+    # Corrupt source attendance_records with a broken session_id FK (bypassing SQLite FK temporarily)
+    conn = sqlite3.connect(src_db)
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("UPDATE attendance_records SET session_id = 99999 WHERE id = 1")
+    conn.commit()
+    conn.close()
+
+    tgt_db = tmp_path / "target_rollback.db"
+    tgt_url = f"sqlite:///{tgt_db.as_posix()}"
+
+    class TgtRollbackConfig(Config):
+        TESTING = True
+        SEED_INITIAL_STUDENTS = True
+        SQLALCHEMY_DATABASE_URI = tgt_url
+        INSTANCE_DIR = str(tmp_path / "rb_instance")
+        EXPORTS_DIR = str(tmp_path / "rb_exports")
+        BACKUPS_DIR = str(tmp_path / "rb_backups")
+
+    tgt_app = create_app(TgtRollbackConfig)
+    with tgt_app.app_context():
+        db.session.remove()
+        db.engine.dispose()
+
+    with pytest.raises(Exception):
+        migrate(src_db, tgt_url, _allow_non_pg_for_test=True)
+
+    # Confirm users and attendance_sessions were rolled back cleanly to 0
+    with tgt_app.app_context():
+        assert User.query.count() == 0
+        assert AttendanceSession.query.count() == 0
+        assert AttendanceRecord.query.count() == 0
+        assert Holiday.query.count() == 0
+        assert AuditLog.query.count() == 0
+        db.session.remove()
+        db.engine.dispose()

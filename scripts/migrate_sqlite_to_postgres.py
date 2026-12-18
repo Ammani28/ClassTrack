@@ -1,10 +1,9 @@
 """
-Idempotent migration utility to copy existing local SQLite data
-(users, settings, 72 students, attendance sessions/records, holidays, audit logs)
-into a target Render PostgreSQL database without modifying the source SQLite file.
+Safe migration utility to copy existing local SQLite data
+(users, missing settings, students if empty, attendance sessions/records, holidays, audit logs)
+into a target Render PostgreSQL database without modifying or deleting existing records.
 
 Usage:
-    $env:DATABASE_URL="postgresql://..."
     python scripts/migrate_sqlite_to_postgres.py
 """
 
@@ -53,34 +52,83 @@ def _parse_dt(val) -> datetime | None:
     return datetime.fromisoformat(str(val))
 
 
-def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
+def _verify_target_safety(src: sqlite3.Connection) -> bool:
+    """
+    Verify target database state before any writes.
+
+    - Aborts if users, attendance_sessions, attendance_records, holidays, or audit_logs
+      already contain any records.
+    - If students is non-empty, verifies an exact 1:1 match of (id, roll_number, full_name,
+      is_active) against SQLite. Returns True if matching students should be preserved
+      untouched, or False if students is empty and should be migrated.
+    """
+    non_empty = {
+        "users": User.query.count(),
+        "attendance_sessions": AttendanceSession.query.count(),
+        "attendance_records": AttendanceRecord.query.count(),
+        "holidays": Holiday.query.count(),
+        "audit_logs": AuditLog.query.count(),
+    }
+    populated = {table: count for table, count in non_empty.items() if count > 0}
+    if populated:
+        raise RuntimeError(
+            f"Target database already contains records in protected table(s): {populated}. "
+            "Aborting migration without modifying target data."
+        )
+
+    sqlite_students = [
+        (r["id"], r["roll_number"], r["full_name"], bool(r["is_active"]))
+        for r in src.execute(
+            "SELECT id, roll_number, full_name, is_active FROM students ORDER BY id"
+        )
+    ]
+    target_students = [
+        (s.id, s.roll_number, s.full_name, bool(s.is_active))
+        for s in Student.query.order_by(Student.id.asc()).all()
+    ]
+
+    if not target_students:
+        return False
+
+    if len(target_students) != len(sqlite_students):
+        raise RuntimeError(
+            f"Student count mismatch: target has {len(target_students)} student(s), "
+            f"SQLite has {len(sqlite_students)} student(s). Aborting migration."
+        )
+
+    for sq_row, tg_row in zip(sqlite_students, target_students):
+        if sq_row != tg_row:
+            raise RuntimeError(
+                f"Student record mismatch detected: SQLite={sq_row} vs Target={tg_row}. "
+                "Aborting migration without modifying target data."
+            )
+
+    return True
+
+
+def migrate(
+    sqlite_path: Path, target_url: str, *, _allow_non_pg_for_test: bool = False
+) -> dict[str, int]:
+    """Migrate SQLite data into target PostgreSQL inside a single atomic transaction."""
     if not sqlite_path.exists():
         raise FileNotFoundError(f"Source SQLite database not found: {sqlite_path}")
-    if not target_url.startswith("postgresql://"):
+    if not _allow_non_pg_for_test and not target_url.startswith("postgresql://"):
         raise ValueError("Target DATABASE_URL must be a PostgreSQL connection string.")
 
-    # Ensure target schema exists using Flask-SQLAlchemy models
     class PgMigrateConfig(Config):
         SQLALCHEMY_DATABASE_URI = target_url
         SEED_INITIAL_STUDENTS = False
 
     pg_app = create_app(PgMigrateConfig)
     with pg_app.app_context():
-        existing_sessions = AttendanceSession.query.count()
-        existing_students = Student.query.count()
-        if (existing_sessions > 0 or existing_students > 0) and not force:
-            raise RuntimeError(
-                f"Target PostgreSQL already contains {existing_students} student(s) and "
-                f"{existing_sessions} session(s). Aborting to prevent overwriting data. "
-                "Pass --force only if you intentionally want to append/merge into an empty-of-conflicts target."
-            )
-
         src = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
         src.row_factory = sqlite3.Row
         try:
-            # 1. Users
-            for r in src.execute("SELECT * FROM users ORDER BY id"):
-                if db.session.get(User, r["id"]) is None:
+            preserve_existing_students = _verify_target_safety(src)
+
+            try:
+                # 1. Users
+                for r in src.execute("SELECT * FROM users ORDER BY id"):
                     db.session.add(
                         User(
                             id=r["id"],
@@ -94,37 +142,36 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
                         )
                     )
 
-            # 2. AppSettings
-            for r in src.execute("SELECT * FROM app_settings"):
-                existing = db.session.get(AppSetting, r["key"])
-                if existing is None:
-                    db.session.add(
-                        AppSetting(
-                            key=r["key"],
-                            value=r["value"],
-                            updated_at=_parse_dt(r["updated_at"]),
+                # 2. AppSettings (preserve existing target settings; add only missing keys)
+                for r in src.execute("SELECT * FROM app_settings"):
+                    if db.session.get(AppSetting, r["key"]) is None:
+                        db.session.add(
+                            AppSetting(
+                                key=r["key"],
+                                value=r["value"],
+                                updated_at=_parse_dt(r["updated_at"]),
+                            )
                         )
-                    )
-                else:
-                    existing.value = r["value"]
 
-            # 3. Students
-            for r in src.execute("SELECT * FROM students ORDER BY id"):
-                if db.session.get(Student, r["id"]) is None:
-                    db.session.add(
-                        Student(
-                            id=r["id"],
-                            roll_number=r["roll_number"],
-                            full_name=r["full_name"],
-                            is_active=bool(r["is_active"]),
-                            created_at=_parse_dt(r["created_at"]),
-                            updated_at=_parse_dt(r["updated_at"]),
+                # 3. Students (only insert if target students table was empty)
+                if not preserve_existing_students:
+                    for r in src.execute("SELECT * FROM students ORDER BY id"):
+                        db.session.add(
+                            Student(
+                                id=r["id"],
+                                roll_number=r["roll_number"],
+                                full_name=r["full_name"],
+                                is_active=bool(r["is_active"]),
+                                created_at=_parse_dt(r["created_at"]),
+                                updated_at=_parse_dt(r["updated_at"]),
+                            )
                         )
-                    )
 
-            # 4. AttendanceSessions
-            for r in src.execute("SELECT * FROM attendance_sessions ORDER BY id"):
-                if db.session.get(AttendanceSession, r["id"]) is None:
+                # Flush users/students before dependent tables
+                db.session.flush()
+
+                # 4. AttendanceSessions
+                for r in src.execute("SELECT * FROM attendance_sessions ORDER BY id"):
                     db.session.add(
                         AttendanceSession(
                             id=r["id"],
@@ -140,9 +187,10 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
                         )
                     )
 
-            # 5. AttendanceRecords
-            for r in src.execute("SELECT * FROM attendance_records ORDER BY id"):
-                if db.session.get(AttendanceRecord, r["id"]) is None:
+                db.session.flush()
+
+                # 5. AttendanceRecords
+                for r in src.execute("SELECT * FROM attendance_records ORDER BY id"):
                     db.session.add(
                         AttendanceRecord(
                             id=r["id"],
@@ -154,9 +202,8 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
                         )
                     )
 
-            # 6. Holidays
-            for r in src.execute("SELECT * FROM holidays ORDER BY id"):
-                if db.session.get(Holiday, r["id"]) is None:
+                # 6. Holidays
+                for r in src.execute("SELECT * FROM holidays ORDER BY id"):
                     db.session.add(
                         Holiday(
                             id=r["id"],
@@ -169,9 +216,8 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
                         )
                     )
 
-            # 7. AuditLogs
-            for r in src.execute("SELECT * FROM audit_logs ORDER BY id"):
-                if db.session.get(AuditLog, r["id"]) is None:
+                # 7. AuditLogs
+                for r in src.execute("SELECT * FROM audit_logs ORDER BY id"):
                     db.session.add(
                         AuditLog(
                             id=r["id"],
@@ -187,36 +233,40 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
                         )
                     )
 
-            db.session.commit()
+                db.session.flush()
 
-            # Reset PostgreSQL sequences to max(id)
-            for table in (
-                "users",
-                "students",
-                "attendance_sessions",
-                "attendance_records",
-                "holidays",
-                "audit_logs",
-            ):
-                db.session.execute(
-                    text(
-                        f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-                        f"COALESCE((SELECT MAX(id) FROM {table}), 1), true)"
-                    )
-                )
-            db.session.commit()
+                # Reset PostgreSQL sequences to max(id) inside the same transaction
+                if db.engine.dialect.name == "postgresql":
+                    for table in (
+                        "users",
+                        "students",
+                        "attendance_sessions",
+                        "attendance_records",
+                        "holidays",
+                        "audit_logs",
+                    ):
+                        db.session.execute(
+                            text(
+                                f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                                f"COALESCE((SELECT MAX(id) FROM {table}), 1), true)"
+                            )
+                        )
 
-            print(
-                "Migration complete:",
-                {
-                    "users": User.query.count(),
-                    "students": Student.query.count(),
-                    "sessions": AttendanceSession.query.count(),
-                    "records": AttendanceRecord.query.count(),
-                    "holidays": Holiday.query.count(),
-                    "audit_logs": AuditLog.query.count(),
-                },
-            )
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                raise
+
+            summary = {
+                "users": User.query.count(),
+                "students": Student.query.count(),
+                "attendance_sessions": AttendanceSession.query.count(),
+                "attendance_records": AttendanceRecord.query.count(),
+                "holidays": Holiday.query.count(),
+                "audit_logs": AuditLog.query.count(),
+            }
+            print("Migration complete:", summary)
+            return summary
         finally:
             src.close()
             db.session.remove()
@@ -225,17 +275,12 @@ def migrate(sqlite_path: Path, target_url: str, force: bool = False) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Migrate local SQLite ClassTrack database to Render PostgreSQL."
+        description="Safely migrate local SQLite ClassTrack database to Render PostgreSQL."
     )
     parser.add_argument(
         "--sqlite-path",
         default=str(ROOT_DIR / "instance" / "classtrack.db"),
         help="Path to local SQLite database file.",
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Allow migrating into a non-empty PostgreSQL database.",
     )
     args = parser.parse_args()
 
@@ -244,4 +289,4 @@ if __name__ == "__main__":
         print("Error: DATABASE_URL environment variable is required.", file=sys.stderr)
         sys.exit(1)
 
-    migrate(Path(args.sqlite_path), _normalize_pg_url(raw_db_url), force=args.force)
+    migrate(Path(args.sqlite_path), _normalize_pg_url(raw_db_url))
