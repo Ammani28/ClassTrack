@@ -5,19 +5,27 @@ import os
 from pathlib import Path
 import secrets
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get("CLASSTRACK_DATA_DIR") or BASE_DIR)
-INSTANCE_DIR = Path(os.environ.get("CLASSTRACK_INSTANCE_DIR") or (DATA_DIR / "instance"))
-EXPORTS_DIR = Path(os.environ.get("CLASSTRACK_EXPORTS_DIR") or (DATA_DIR / "exports"))
-BACKUPS_DIR = Path(os.environ.get("CLASSTRACK_BACKUPS_DIR") or (DATA_DIR / "backups"))
+def _is_vercel_env() -> bool:
+    return bool(os.environ.get("VERCEL"))
 
 
 def _is_production_env() -> bool:
     return (
         os.environ.get("RENDER", "").lower() == "true"
+        or _is_vercel_env()
         or os.environ.get("CLASSTRACK_ENV", "").lower() == "production"
         or os.environ.get("FLASK_ENV", "").lower() == "production"
     )
+
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(
+    os.environ.get("CLASSTRACK_DATA_DIR")
+    or ("/tmp/classtrack" if _is_vercel_env() else BASE_DIR)
+)
+INSTANCE_DIR = Path(os.environ.get("CLASSTRACK_INSTANCE_DIR") or (DATA_DIR / "instance"))
+EXPORTS_DIR = Path(os.environ.get("CLASSTRACK_EXPORTS_DIR") or (DATA_DIR / "exports"))
+BACKUPS_DIR = Path(os.environ.get("CLASSTRACK_BACKUPS_DIR") or (DATA_DIR / "backups"))
 
 
 def _load_or_create_secret_key(instance_dir: Path) -> str:
@@ -61,7 +69,8 @@ class Config:
 
     SECRET_KEY = _load_or_create_secret_key(INSTANCE_DIR)
     SQLALCHEMY_DATABASE_URI = _normalize_database_url(
-        os.environ.get("DATABASE_URL"), INSTANCE_DIR
+        os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL"),
+        INSTANCE_DIR,
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}

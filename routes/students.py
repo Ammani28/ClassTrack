@@ -1,11 +1,12 @@
 """Student management routes (CRUD, search, sort, import, export)."""
 
-from io import BytesIO
+import csv
+from io import BytesIO, StringIO
 from pathlib import Path
 
 from flask import Blueprint, flash, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
-import pandas as pd
+import openpyxl
 from sqlalchemy import func, or_
 
 from extensions import db
@@ -236,6 +237,40 @@ def _resolve_column(columns: list[str], candidates: tuple[str, ...]) -> str | No
     return None
 
 
+def _read_tabular_upload(uploaded, ext: str) -> tuple[list[str], list[dict]]:
+    """Read a CSV or XLSX upload into (headers, row_dicts) without pandas."""
+    if ext == ".csv":
+        raw_bytes = uploaded.read()
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(StringIO(text))
+        headers = [h for h in (reader.fieldnames or []) if h is not None]
+        rows = list(reader)
+        return headers, rows
+
+    wb = openpyxl.load_workbook(uploaded, read_only=True, data_only=True)
+    try:
+        ws = wb.active
+        iter_rows = ws.iter_rows(values_only=True)
+        header_row = next(iter_rows, None)
+        if not header_row:
+            return [], []
+        headers = [
+            str(h).strip() if h is not None else "" for h in header_row
+        ]
+        rows: list[dict] = []
+        for values in iter_rows:
+            row_dict = {
+                headers[idx]: values[idx] if idx < len(values) else None
+                for idx in range(len(headers))
+                if headers[idx]
+            }
+            if any(v is not None and str(v).strip() != "" for v in row_dict.values()):
+                rows.append(row_dict)
+        return [h for h in headers if h], rows
+    finally:
+        wb.close()
+
+
 @students_bp.route("/import", methods=["POST"])
 @login_required
 def import_students():
@@ -251,25 +286,22 @@ def import_students():
         return redirect(url_for("students.index"))
 
     try:
-        if ext == ".csv":
-            df = pd.read_csv(uploaded)
-        else:
-            df = pd.read_excel(uploaded, engine="openpyxl")
+        columns, rows = _read_tabular_upload(uploaded, ext)
     except Exception as exc:
         flash(f"Could not read uploaded file: {exc}", "danger")
         return redirect(url_for("students.index"))
 
-    if df.empty:
+    if not rows:
         flash("Uploaded file contains no rows.", "warning")
         return redirect(url_for("students.index"))
 
     roll_col = _resolve_column(
-        list(df.columns), ("roll number", "roll no", "roll", "regd no", "register number")
+        columns, ("roll number", "roll no", "roll", "regd no", "register number")
     )
     name_col = _resolve_column(
-        list(df.columns), ("full name", "student name", "name")
+        columns, ("full name", "student name", "name")
     )
-    status_col = _resolve_column(list(df.columns), ("status", "active"))
+    status_col = _resolve_column(columns, ("status", "active"))
 
     if roll_col is None or name_col is None:
         flash(
@@ -285,9 +317,11 @@ def import_students():
     skipped_count = 0
 
     try:
-        for _, row in df.iterrows():
-            raw_roll = "" if pd.isna(row[roll_col]) else str(row[roll_col]).strip().upper()
-            raw_name = "" if pd.isna(row[name_col]) else str(row[name_col]).strip()
+        for row in rows:
+            raw_roll_val = row.get(roll_col)
+            raw_name_val = row.get(name_col)
+            raw_roll = "" if raw_roll_val is None else str(raw_roll_val).strip().upper()
+            raw_name = "" if raw_name_val is None else str(raw_name_val).strip()
             if not raw_roll or not raw_name:
                 skipped_count += 1
                 continue
@@ -296,9 +330,10 @@ def import_students():
                 continue
 
             is_active = True
-            if status_col is not None and not pd.isna(row[status_col]):
-                sval = str(row[status_col]).strip().lower()
-                is_active = sval not in {"inactive", "0", "false", "no"}
+            if status_col is not None and row.get(status_col) is not None:
+                sval = str(row.get(status_col)).strip().lower()
+                if sval:
+                    is_active = sval not in {"inactive", "0", "false", "no"}
 
             db.session.add(
                 Student(
@@ -334,19 +369,15 @@ def import_students():
 def export_students(fmt: str):
     """Export the student directory to Excel or CSV."""
     students = Student.query.order_by(Student.roll_number.asc()).all()
-    data = [
-        {
-            "Roll Number": s.roll_number,
-            "Full Name": s.full_name,
-            "Status": s.status_label,
-        }
-        for s in students
-    ]
-    df = pd.DataFrame(data)
-    buf = BytesIO()
+    headers = ["Roll Number", "Full Name", "Status"]
 
     if fmt == "csv":
-        df.to_csv(buf, index=False)
+        text_buf = StringIO()
+        writer = csv.writer(text_buf)
+        writer.writerow(headers)
+        for s in students:
+            writer.writerow([s.roll_number, s.full_name, s.status_label])
+        buf = BytesIO(text_buf.getvalue().encode("utf-8"))
         buf.seek(0)
         return send_file(
             buf,
@@ -356,8 +387,14 @@ def export_students(fmt: str):
         )
 
     if fmt == "excel":
-        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="Students")
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Students"
+        ws.append(headers)
+        for s in students:
+            ws.append([s.roll_number, s.full_name, s.status_label])
+        buf = BytesIO()
+        wb.save(buf)
         buf.seek(0)
         return send_file(
             buf,
