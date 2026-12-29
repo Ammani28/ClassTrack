@@ -396,6 +396,78 @@ def get_session_details(session_id: int) -> dict | None:
     }
 
 
+def delete_attendance_session(
+    session_id: int,
+    user: User | None,
+    reason: str | None = None,
+) -> dict | None:
+    """
+    Permanently delete an attendance session and its records, logging the deletion.
+
+    Returns a summary dict of the deleted session, or None if not found.
+    """
+    session = db.session.get(AttendanceSession, session_id)
+    if session is None:
+        return None
+
+    target_date = session.attendance_date
+    total_students = session.total_students
+    present_count = session.present_count
+    absent_count = session.absent_count
+    notes = session.notes
+    username_snap = user.username if user else "system"
+    user_id = user.id if user else None
+    clean_reason = (reason or "").strip() or "Attendance session deleted"
+
+    try:
+        absent_records = (
+            AttendanceRecord.query.options(joinedload(AttendanceRecord.student))
+            .filter_by(session_id=session.id, status="ABSENT")
+            .all()
+        )
+        absent_rolls = sorted(
+            (r.student.roll_number if r.student else (r.student_roll_snapshot or ""))
+            for r in absent_records
+        )
+
+        AttendanceRecord.query.filter_by(session_id=session.id).delete(
+            synchronize_session=False
+        )
+        db.session.delete(session)
+
+        db.session.add(
+            AuditLog(
+                user_id=user_id,
+                username_snapshot=username_snap,
+                action="SESSION_DELETED",
+                entity_type="AttendanceSession",
+                entity_id=session_id,
+                target_date=target_date,
+                reason=clean_reason,
+                details=json.dumps(
+                    {
+                        "total_students": total_students,
+                        "present_count": present_count,
+                        "absent_count": absent_count,
+                        "absent_roll_numbers": absent_rolls,
+                        "notes": notes,
+                    }
+                ),
+            )
+        )
+        db.session.commit()
+        return {
+            "id": session_id,
+            "attendance_date": target_date,
+            "total_students": total_students,
+            "present_count": present_count,
+            "absent_count": absent_count,
+        }
+    except Exception:
+        db.session.rollback()
+        raise
+
+
 def log_audit_event(
     user: User | None,
     action: str,

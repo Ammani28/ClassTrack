@@ -1011,3 +1011,87 @@ def test_migration_rolls_back_all_changes_on_mid_migration_error(tmp_path):
         assert AuditLog.query.count() == 0
         db.session.remove()
         db.engine.dispose()
+
+
+def test_delete_attendance_session_and_audit_log(app, client):
+    """Deleting a marked session removes its records, logs SESSION_DELETED, and allows re-marking."""
+    _login_client(client)
+
+    with app.app_context():
+        students = _seed_75_students()
+        absent_id = students[0].id
+
+    target_day = date(2026, 12, 10)
+    target_str = target_day.isoformat()
+
+    # Mark attendance
+    res_create = client.post(
+        "/attendance/save",
+        data={
+            "attendance_date": target_str,
+            "mode": "create",
+            "absent_ids": [str(absent_id)],
+            "notes": "Marked by mistake",
+        },
+        follow_redirects=True,
+    )
+    assert res_create.status_code == 200
+
+    with app.app_context():
+        session = AttendanceSession.query.filter_by(attendance_date=target_day).first()
+        assert session is not None
+        session_id = session.id
+        assert AttendanceRecord.query.filter_by(session_id=session_id).count() == 75
+
+    # Delete buttons render on Mark Attendance (edit mode), History, and Session Detail
+    res_edit_page = client.get(f"/attendance?date={target_str}")
+    assert res_edit_page.status_code == 200
+    assert f"/history/{session_id}/delete".encode() in res_edit_page.data
+
+    res_detail_page = client.get(f"/history/{session_id}")
+    assert res_detail_page.status_code == 200
+    assert f"/history/{session_id}/delete".encode() in res_detail_page.data
+
+    res_history_page = client.get("/history")
+    assert res_history_page.status_code == 200
+    assert f"/history/{session_id}/delete".encode() in res_history_page.data
+
+    # Delete from Mark Attendance page with next=mark redirects back to create mode
+    res_del = client.post(
+        f"/history/{session_id}/delete",
+        data={"reason": "Wrong date selected", "next": "mark"},
+        follow_redirects=True,
+    )
+    assert res_del.status_code == 200
+    assert b"Deleted attendance for 10 Dec 2026" in res_del.data
+    assert b"New Attendance Session" in res_del.data
+
+    with app.app_context():
+        assert AttendanceSession.query.filter_by(attendance_date=target_day).first() is None
+        assert AttendanceRecord.query.filter_by(session_id=session_id).count() == 0
+        del_log = AuditLog.query.filter_by(
+            action="SESSION_DELETED", target_date=target_day
+        ).first()
+        assert del_log is not None
+        assert del_log.reason == "Wrong date selected"
+
+    # History page renders the Deleted audit entry
+    res_history_after = client.get("/history")
+    assert res_history_after.status_code == 200
+    assert b"Deleted" in res_history_after.data
+    assert b"Wrong date selected" in res_history_after.data
+
+    # Deleting a non-existent session handles cleanly
+    res_missing = client.post("/history/999999/delete", follow_redirects=True)
+    assert res_missing.status_code == 200
+    assert b"Attendance session not found" in res_missing.data
+
+    # Date can be re-marked after deletion and session detail shows the prior deletion log
+    res_remark = client.post(
+        "/attendance/save",
+        data={"attendance_date": target_str, "mode": "create", "absent_ids": []},
+        follow_redirects=True,
+    )
+    assert res_remark.status_code == 200
+    assert b"Present 75, Absent 0" in res_remark.data
+    assert b"SESSION_DELETED" in res_remark.data

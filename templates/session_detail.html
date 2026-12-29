@@ -8,7 +8,7 @@
   <a href="{{ url_for('attendance.history') }}" class="btn btn-sm btn-outline-secondary">
     <i class="bi bi-arrow-left me-1"></i> Back to History
   </a>
-  <div class="d-flex gap-2">
+  <div class="d-flex flex-wrap gap-2">
     <a href="{{ url_for('reports.export_daily', fmt='excel', date=session.attendance_date.isoformat()) }}" class="btn btn-sm btn-outline-success">
       <i class="bi bi-file-earmark-excel me-1"></i> Excel
     </a>
@@ -18,6 +18,10 @@
     <a href="{{ url_for('attendance.mark_attendance', date=session.attendance_date.isoformat()) }}" class="btn btn-sm ct-btn-navy">
       <i class="bi bi-pencil-square me-1"></i> Edit Attendance
     </a>
+    <button type="button" class="btn btn-sm btn-outline-danger"
+            data-bs-toggle="modal" data-bs-target="#confirmDeleteSessionModal">
+      <i class="bi bi-trash3 me-1"></i> Delete
+    </button>
   </div>
 </div>
 
@@ -124,7 +128,7 @@
   <div class="border rounded p-3 mb-2 bg-light">
     <div class="d-flex justify-content-between flex-wrap gap-2">
       <div>
-        <span class="badge {{ 'bg-warning text-dark' if log.action == 'SESSION_UPDATED' else 'bg-success' }}">
+        <span class="badge {% if log.action == 'SESSION_UPDATED' %}bg-warning text-dark{% elif log.action == 'SESSION_DELETED' %}bg-danger{% else %}bg-success{% endif %}">
           {{ log.action }}
         </span>
         <strong class="ms-2">{{ log.username }}</strong>
@@ -148,5 +152,42 @@
   {% else %}
   <p class="text-muted small mb-0">No audit entries found for this session.</p>
   {% endfor %}
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="confirmDeleteSessionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('attendance.delete_attendance', session_id=session.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold text-danger">
+            <i class="bi bi-trash3 me-1"></i> Delete Attendance Session
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-danger small py-2">
+            Are you sure you want to permanently delete the saved attendance for
+            <strong>{{ session.attendance_date.strftime('%d %b %Y') }}</strong>
+            (Present: <strong>{{ session.present_count }}</strong>,
+            Absent: <strong>{{ session.absent_count }}</strong>)?
+          </div>
+          <p class="small text-muted mb-3">
+            All student attendance records for this date will be removed, and this date will be excluded from reports until marked again. The deletion will be recorded in the audit log.
+          </p>
+          <label for="deleteSessionReason" class="form-label small fw-semibold">Reason for Deletion (Optional)</label>
+          <input type="text" id="deleteSessionReason" name="reason" class="form-control form-control-sm"
+                 placeholder="e.g., Marked on wrong date / class cancelled">
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger">
+            <i class="bi bi-trash3 me-1"></i> Confirm &amp; Delete
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 </div>
 {% endblock %}

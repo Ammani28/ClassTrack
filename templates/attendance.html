@@ -227,6 +227,12 @@
         <button type="button" id="clearSelectionBtn" class="btn btn-outline-secondary">
           <i class="bi bi-arrow-counterclockwise me-1"></i> Clear Selection (All Present)
         </button>
+        {% if mode == 'edit' and existing_session %}
+        <button type="button" class="btn btn-outline-danger"
+                data-bs-toggle="modal" data-bs-target="#confirmDeleteAttendanceModal">
+          <i class="bi bi-trash3 me-1"></i> Delete Attendance
+        </button>
+        {% endif %}
         <button type="button" id="openConfirmSaveBtn" class="btn ct-btn-navy px-4"
                 {% if holiday or students|length == 0 %}disabled{% endif %}>
           <i class="bi bi-check2-circle me-1"></i>
@@ -363,4 +369,44 @@
     </div>
   </div>
 </div>
+
+{% if mode == 'edit' and existing_session %}
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="confirmDeleteAttendanceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('attendance.delete_attendance', session_id=existing_session.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="mark">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold text-danger">
+            <i class="bi bi-trash3 me-1"></i> Delete Attendance Session
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="alert alert-danger small py-2">
+            Are you sure you want to permanently delete the saved attendance for
+            <strong>{{ selected_date.strftime('%d %b %Y') }}</strong>
+            (Present: <strong>{{ existing_session.present_count }}</strong>,
+            Absent: <strong>{{ existing_session.absent_count }}</strong>)?
+          </div>
+          <p class="small text-muted mb-3">
+            All student attendance records for this date will be removed, and this date will be treated as unrecorded in reports. The deletion will be recorded in the audit log.
+          </p>
+          <label for="deleteAttendanceReason" class="form-label small fw-semibold">Reason for Deletion (Optional)</label>
+          <input type="text" id="deleteAttendanceReason" name="reason" class="form-control form-control-sm"
+                 placeholder="e.g., Marked on wrong date / duplicate entry">
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger">
+            <i class="bi bi-trash3 me-1"></i> Confirm &amp; Delete
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

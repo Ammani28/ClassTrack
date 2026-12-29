@@ -8,6 +8,7 @@ from flask_login import current_user, login_required
 from models import AttendanceSession, AuditLog, Holiday
 from services.attendance_service import (
     AttendanceError,
+    delete_attendance_session,
     get_session_details,
     get_students_for_attendance_form,
     save_attendance_session,
@@ -170,7 +171,7 @@ def history():
     correction_logs = (
         AuditLog.query.filter(
             AuditLog.entity_type == "AttendanceSession",
-            AuditLog.action.in_(["SESSION_CREATED", "SESSION_UPDATED"]),
+            AuditLog.action.in_(["SESSION_CREATED", "SESSION_UPDATED", "SESSION_DELETED"]),
         )
         .order_by(AuditLog.created_at.desc())
         .limit(25)
@@ -200,3 +201,33 @@ def session_detail(session_id: int):
         return redirect(url_for("attendance.history"))
 
     return render_template("session_detail.html", **details)
+
+
+@attendance_bp.route("/history/<int:session_id>/delete", methods=["POST"])
+@login_required
+def delete_attendance(session_id: int):
+    """Delete a saved attendance session and log the deletion in the audit trail."""
+    reason = request.form.get("reason")
+    next_page = (request.form.get("next") or "").strip().lower()
+
+    deleted = delete_attendance_session(
+        session_id=session_id,
+        user=current_user,
+        reason=reason,
+    )
+    if deleted is None:
+        flash("Attendance session not found.", "danger")
+        return redirect(url_for("attendance.history"))
+
+    target_date = deleted["attendance_date"]
+    flash(
+        f"Deleted attendance for {target_date.strftime('%d %b %Y')} "
+        f"(Present: {deleted['present_count']}, Absent: {deleted['absent_count']}). "
+        "Deletion recorded in the audit log.",
+        "success",
+    )
+    if next_page == "mark":
+        return redirect(
+            url_for("attendance.mark_attendance", date=target_date.isoformat())
+        )
+    return redirect(url_for("attendance.history"))
